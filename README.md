@@ -87,10 +87,6 @@ dotnet build src/spt41/RapidReload.csproj -c Release -p:SptRoot="C:\SPT"
 
 Change the path to your own SPT folder. The finished `RapidReload.dll` is under `src/bin/Release` for 5.0 and `src/spt41/bin/Release` for 4.1. Both versions share the same source files.
 
-## Credits
-
-The idea was inspired by Manimal's [Ammo Loading Animations](https://sp-mod.com/mod/2681/manimals-ammo-loading-animations).
-
 ## License
 
 MIT, see [LICENSE](LICENSE).
