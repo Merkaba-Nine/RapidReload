@@ -63,7 +63,7 @@ You can also choose the style and the text in the middle, go back to the game's 
 - **Only your own magazines** are affected, not the bots'.
 - **Gun reloads are unchanged.** This is about putting rounds into magazines and taking them out.
 - **Closing your inventory** stops loading, as in the normal game.
-- **Manimal's Ammo Loading Animations** makes the first round slower while the hands come up, so the time left reads slightly short at the start.
+- **Manimal's Ammo Loading Animations.** On SPT 4.1, the time left includes the moment the hands take to come up, and the hands move faster or slower with your loading speed. On SPT 5.0 the same is built in for [ImRaven83's port](https://github.com/ImRaven83/ManimalAmmoLoadingAnimations-5.0), but hasn't been tested in game. The animation mod has no unloading animation.
 
 ## Uninstall
 

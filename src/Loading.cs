@@ -27,10 +27,14 @@ namespace RapidReload
         internal float PerRound, LastTick, StartedAt, EndedAt = -1f;
         private bool _byClock;
         private float _slowest;
+        /// <summary>Extra wait before the first round, while another mod's hands draw the magazine.</summary>
+        internal float Lead;
 
         internal bool Active => EndedAt < 0f && (Unload ? Count > Target : Count < Target);
-        internal float Fraction => Active ? Mathf.Clamp01((Time.realtimeSinceStartup - LastTick) / PerRound) : 0f;
-        internal float SecondsLeft => Active ? Mathf.Max(0f, (Math.Abs(Target - Count) - Fraction) * PerRound) : 0f;
+        private float LeadNow => Count == Start ? Lead : 0f;   // only the first round waits
+        internal float Fraction => Active ? Mathf.Clamp01((Time.realtimeSinceStartup - LastTick - LeadNow) / PerRound) : 0f;
+        internal float SecondsLeft => Active ? Mathf.Max(0f, (Math.Abs(Target - Count) - Fraction) * PerRound
+            + Mathf.Max(0f, LeadNow - (Time.realtimeSinceStartup - LastTick))) : 0f;
 
         internal void Poll()
         {
@@ -41,13 +45,13 @@ namespace RapidReload
             float time = Time.realtimeSinceStartup;
             bool over = Task != null && Task.IsCompleted;
             int now = Mag.Count;
-            if (now == Start && !over && time - StartedAt > _slowest * 2.5f + 0.5f)
+            if (now == Start && !over && time - StartedAt > _slowest * 2.5f + 0.5f + Lead)
             {
                 // The magazine's own count is not moving, so follow the clock until loading ends.
                 if (!_byClock) { _byClock = true; Plugin.L.LogWarning("Magazine count did not change after one round. Drum is following the clock."); }
-                int n = Math.Min((int)((time - StartedAt) / PerRound), Math.Abs(Target - Start) - 1);
+                int n = Math.Min((int)(Math.Max(0f, time - StartedAt - Lead) / PerRound), Math.Abs(Target - Start) - 1);
                 now = Start + (Unload ? -n : n);
-                if (now != Count) { Count = now; LastTick = StartedAt + n * PerRound; }
+                if (now != Count) { Count = now; LastTick = StartedAt + (n > 0 ? Lead + n * PerRound : 0f); }
             }
             else if (now != Count) { Count = now; LastTick = time; }
             if (over)
@@ -96,6 +100,7 @@ namespace RapidReload
             try
             {
                 if (!Plugin.Enabled.Value || !Session.IsMine(__instance._inventoryController)) return;
+                AnimSync.Prepare();
                 Session.Begin(__instance._magazine, __instance._count, false, per =>
                 {
                     __instance._elite = false;
