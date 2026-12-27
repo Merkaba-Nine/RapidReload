@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The SPT 4.1 build of the same sources. Build: dotnet build -c Release -p:SptRoot="C:\SPT" -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>RapidReload</AssemblyName>
+    <RootNamespace>RapidReload</RootNamespace>
+    <Version>1.0.0</Version>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DebugType>none</DebugType>
+    <DefineConstants>$(DefineConstants);SPT41</DefineConstants>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <SptRoot Condition="'$(SptRoot)' == ''">C:\SPT</SptRoot>
+    <Core>$(SptRoot)/BepInEx/core/</Core>
+    <Managed>$(SptRoot)/EscapeFromTarkov_Data/Managed/</Managed>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../*.cs" />
+    <Reference Include="$(Core)BepInEx.dll;$(Core)0Harmony.dll" Private="false" />
+    <Reference Include="$(Managed)Assembly-CSharp.dll;$(Managed)Comfort.dll;$(Managed)ItemComponent.Types.dll;$(Managed)ItemTemplate.Types.dll;$(Managed)Sirenix.Serialization.dll" Private="false" />
+    <Reference Include="$(Managed)UnityEngine.dll;$(Managed)UnityEngine.CoreModule.dll;$(Managed)UnityEngine.UI.dll;$(Managed)UnityEngine.UIModule.dll;$(Managed)UnityEngine.InputLegacyModule.dll;$(Managed)UnityEngine.TextRenderingModule.dll;$(Managed)Unity.TextMeshPro.dll" Private="false" />
+  </ItemGroup>
+</Project>
