@@ -5,42 +5,46 @@ namespace RapidReload
     /// <summary>Timing, drum motion and artwork. No game or Unity types, so it can be tested on its own.</summary>
     public static class Core
     {
-        /// <summary>Seconds per round. The delay shrinks steadily above 30 rounds and reaches the full speed-up at 100.</summary>
-        public static float SecondsPerRound(int capacity, float baseSeconds, float speedUpPercent)
+        /// <summary>The magazine sizes that have their own speed settings, and what each starts with.</summary>
+        public static readonly int[] Sizes = { 10, 20, 30, 45, 60, 100 };
+        public static readonly float[] DefaultChange = { 0f, 0f, 0f, 10f, 20f, 50f };
+
+        /// <summary>Which of Sizes a magazine uses: the nearest, and the smaller one when it is halfway.</summary>
+        public static int SizeIndex(int capacity)
         {
-            float k = Math.Clamp((capacity - 30) / 70f, 0f, 1f);
-            return Math.Max(0.03f, baseSeconds * (1f - speedUpPercent / 100f * k));
+            int best = 0;
+            for (int i = 1; i < Sizes.Length; i++)
+                if (Math.Abs(Sizes[i] - capacity) < Math.Abs(Sizes[best] - capacity)) best = i;
+            return best;
         }
 
         /// <summary>
-        /// The delay of every round in one magazine. With a tilt, the first round into an empty magazine is that many
-        /// percent quicker and the last one that many percent slower, in even steps, so a full load takes the same time.
+        /// The delay of every round in one magazine. Rounds from a starting point onwards are quicker (or slower,
+        /// for a negative change). A round's number is how many sit under it, so unloading changes the same rounds.
         /// </summary>
         public readonly struct Pace
         {
-            public readonly int Capacity;
-            public readonly float Seconds, Tilt;
+            public readonly int Capacity, Kick;          // Kick = first round that changes
+            public readonly float Seconds, Change;       // Change = percent less time per round
 
-            public Pace(int capacity, float seconds, float tiltPercent) { Capacity = capacity; Seconds = seconds; Tilt = tiltPercent; }
-
-            /// <summary>Seconds for the round that goes in on top of "have" others.</summary>
-            public float Round(int have)
+            public Pace(int capacity, float seconds, float changePercent, float startPercent)
             {
-                if (Tilt == 0f || Capacity < 2) return Seconds;
-                float full = Math.Clamp(have / (Capacity - 1f), 0f, 1f);
-                return Math.Max(0.03f, Seconds * (1f + Tilt / 100f * (2f * full - 1f)));
+                Capacity = capacity; Seconds = seconds; Change = changePercent;
+                Kick = (int)Math.Ceiling(startPercent * capacity / 100f - 0.0001f);
             }
+
+            /// <summary>Seconds for the round that has "under" rounds beneath it.</summary>
+            public float Round(int under) => under < Kick || Change == 0f ? Seconds : Math.Max(0.03f, Seconds * (1f - Change / 100f));
 
             /// <summary>Seconds to get from one count to another, up or down.</summary>
             public float Between(int from, int to)
             {
-                if (Tilt == 0f) return Math.Abs(to - from) * Seconds;
                 float sum = 0f;
                 for (int i = Math.Min(from, to); i < Math.Max(from, to); i++) sum += Round(i);
                 return sum;
             }
 
-            public bool Same(Pace other) => Capacity == other.Capacity && Seconds == other.Seconds && Tilt == other.Tilt;
+            public bool Same(Pace other) => Capacity == other.Capacity && Seconds == other.Seconds && Change == other.Change && Kick == other.Kick;
         }
 
         public static float Ease(float x) =>

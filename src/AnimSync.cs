@@ -35,7 +35,7 @@ namespace RapidReload
                 _pending = AccessTools.Field(session, "DrawPhasePending");
                 var plugin = AccessTools.TypeByName("Manimal.LoadAmmoAnim.Plugin");
                 _speed = plugin != null ? plugin.GetField("AnimationSpeed") : null;   // only some versions have it
-                var wait = RoundWait.Find();
+                var wait = RoundWait.Find(typeof(LoadProcess), "method_5");
                 if (_find == null || _pending == null || wait == null) return;
                 new Harmony("com.merkabanine.rapidreload.animsync").Patch(wait,
                     prefix: new HarmonyMethod(typeof(AnimSync), nameof(Prefix)) { priority = Priority.First });   // before it clears its flag

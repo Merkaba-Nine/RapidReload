@@ -21,7 +21,8 @@ namespace RapidReload
         internal static ManualLogSource L;
         internal static ConfigFile File;
         internal static ConfigEntry<bool> Enabled, ShowDrum;
-        internal static ConfigEntry<float> LoadSeconds, UnloadSeconds, SpeedUp, Tilt, DrumSize;
+        internal static ConfigEntry<float> LoadSeconds, UnloadSeconds, DrumSize;
+        internal static readonly ConfigEntry<float>[] Change = new ConfigEntry<float>[Core.Sizes.Length], StartsAt = new ConfigEntry<float>[Core.Sizes.Length];
         internal static ConfigEntry<int> CentreText, Style;
         internal static ConfigEntry<KeyCode> MenuKey;
 
@@ -39,12 +40,18 @@ namespace RapidReload
             MenuKey = Config.Bind("General", "MenuKey", KeyCode.F7, "Opens the settings menu while the mouse cursor is showing.");
             LoadSeconds = Float("Timing", "LoadSeconds", 0.85f, 0.1f, 2f, "Seconds to load one round.");
             UnloadSeconds = Float("Timing", "UnloadSeconds", 0.5f, 0.1f, 2f, "Seconds to unload one round.");
-            SpeedUp = Float("Timing", "SpeedUpAt100", 50f, 0f, 80f, "How much shorter the delay per round is at 100 rounds, in percent. Fades to nothing at 30 rounds.");
-            Tilt = Float("Timing", "FasterWhenEmpty", 0f, 0f, 50f, "Loading only. How much quicker the first round into an empty magazine is, and how much slower the last round into a full one, in percent. A full load takes the same time. 0 = every round takes equally long.");
+            for (int i = 0; i < Core.Sizes.Length; i++)
+            {
+                int n = Core.Sizes[i];
+                Change[i] = Float("Sizes", "Change" + n, Core.DefaultChange[i], -50f, 80f, $"{n}-round magazines: percent less time per round. Negative makes rounds slower. Other sizes use the nearest.");
+                StartsAt[i] = Float("Sizes", "StartsAt" + n, 0f, 0f, 95f, $"{n}-round magazines: how full the magazine is, in percent, when that change starts.");
+            }
             ShowDrum = Config.Bind("Drum", "ShowDrum", true, "Show the chosen style on the magazine in place of the game's own loading circle.");
             Style = Config.Bind("Drum", "DrumStyle", 0, new ConfigDescription("0 = square drum, 1 = magazine blocks, 2 = bullet drum, 3 = square ring.", new AcceptableValueRange<int>(0, 3)));
             DrumSize = Float("Drum", "SizeOnMagazine", 100f, 60f, 150f, "Size in percent. 100 fills the width of the magazine's inventory cell.");
             CentreText = Config.Bind("Drum", "Text", 3, new ConfigDescription("0 = none, 1 = rounds, 2 = rounds and seconds left, 3 = seconds left.", new AcceptableValueRange<int>(0, 3)));
+
+            KeepOldSpeedUp();
 
             try
             {
@@ -58,6 +65,7 @@ namespace RapidReload
                 h.PatchAll(typeof(LoadStart));
                 h.PatchAll(typeof(UnloadStart));
                 h.PatchAll(typeof(CircleShown));
+                RoundWait.Hook();
                 L.LogInfo("Ready. Menu key: " + MenuKey.Value);
             }
             catch (Exception e) { L.LogError("Could not start: " + e); }
@@ -66,8 +74,22 @@ namespace RapidReload
         private ConfigEntry<float> Float(string section, string key, float value, float min, float max, string text) =>
             Config.Bind(section, key, value, new ConfigDescription(text, new AcceptableValueRange<float>(min, max)));
 
-        internal static Core.Pace Pace(int capacity, bool unload) => new Core.Pace(capacity,
-            Core.SecondsPerRound(capacity, unload ? UnloadSeconds.Value : LoadSeconds.Value, SpeedUp.Value), unload ? 0f : Tilt.Value);
+        // 1.0.0 had one speed-up that faded in from 30 rounds to 100. Carry a changed one over to the sizes it affected.
+        private void KeepOldSpeedUp()
+        {
+            var old = Config.Bind("Timing", "SpeedUpAt100", 50f, "");
+            if (old.Value != 50f)
+                for (int i = 0; i < Core.Sizes.Length; i++)
+                    if (Core.Sizes[i] > 30) Change[i].Value = 5f * (float)Math.Round(Math.Clamp(old.Value, 0f, 80f) * (Core.Sizes[i] - 30) / 70f / 5f);
+            Config.Remove(old.Definition);
+            Config.Save();
+        }
+
+        internal static Core.Pace Pace(int capacity, bool unload)
+        {
+            int i = Core.SizeIndex(capacity);
+            return new Core.Pace(capacity, unload ? UnloadSeconds.Value : LoadSeconds.Value, Change[i].Value, StartsAt[i].Value);
+        }
     }
 
     public sealed class Runner : MonoBehaviour

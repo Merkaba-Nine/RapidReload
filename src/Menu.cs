@@ -13,31 +13,37 @@ namespace RapidReload
     /// </summary>
     internal static class Menu
     {
-        private const float W = 1240, H = 900;
-        private static readonly int[] Sizes = { 10, 20, 30, 45, 60, 100 };
+        // Positions are pixels on the design this was laid out from: the window spans x 31..1271 and y 122..1102.
+        private const float W = 1240, H = 980;
+        private static float X(float x) => x - 31 - W / 2;
+        private static float Y(float y) => H / 2 - (y - 122);
 
         private static readonly string[] StyleNames = { "SQUARE DRUM", "MAGAZINE BLOCKS", "BULLET DRUM", "SQUARE RING" };
 
-        private static readonly string[] TextNames = { "NO TEXT", "SHOW ROUNDS", "SHOW ROUNDS AND TIME", "SHOW TIME LEFT" };
+        private static readonly string[] TextNames = { "NONE", "ROUNDS", "ROUNDS AND TIME", "TIME LEFT" };
 
         private sealed class Slider
         {
-            internal RectTransform Hit, Fill, Knob; internal Image KnobImage; internal TextMeshProUGUI Value;
-            internal Func<float> Get; internal Action<float> Set; internal Func<float, string> Show;
-            internal float Min, Max, Step, Width;
+            internal RectTransform Hit, Fill, Knob; internal Image KnobImage; internal TextMeshProUGUI Name, Value;
+            internal Func<float> Get; internal Action<float> Set; internal Func<float, string> Show; internal Func<string> Title;
+            internal Func<bool> Live;
+            internal float Min, Max, Step, Left, Y, Width;
         }
         private enum Kind { Push, Check, Cell }
         private sealed class Button
         {
             internal Kind Kind; internal RectTransform Hit; internal Image Fill, Line, Tick; internal TextMeshProUGUI Label;
-            internal Action Click; internal Func<bool> On; internal Func<string> Text;
+            internal Action Click; internal Func<bool> On, Live; internal Func<string> Text;
         }
-        private sealed class Tile { internal Drum Drum; internal int Size; internal float T; internal TextMeshProUGUI Info; }
+        private sealed class Tile { internal Drum Drum; internal int Size; internal float T; internal TextMeshProUGUI Total, Info; }
 
         private static RectTransform _canvas;
         private static readonly List<Slider> Sliders = new List<Slider>();
         private static readonly List<Button> Buttons = new List<Button>();
         private static readonly List<Tile> Tiles = new List<Tile>();
+        private static CanvasGroup _timing, _one, _starts;
+        private static Image _plain, _changed;
+        private static TextMeshProUGUI _heading, _say, _plainText, _changedText;
         private static Drum _big;
         private static TextMeshProUGUI _bigInfo;
         private static Slider _drag;
@@ -47,6 +53,8 @@ namespace RapidReload
         private static bool _open, _unload;
         private static int _size = 30;
         private static float _t, _hold, _rest;
+
+        private static int Pick => Core.SizeIndex(_size);
 
         internal static void Hide()
         {
@@ -86,9 +94,29 @@ namespace RapidReload
 
         // ---- layout ----
 
+        private static TextMeshProUGUI Words(Transform root, string text, float size, Color c, float left, float y, float w) =>
+            Ui.Label(root, text, size, c, TextAlignmentOptions.Left, X(left + w / 2), Y(y), w, size + 10);
+
+        private static void Heading(Transform root, string text, float left, float y, float w)
+        {
+            Words(root, text, 19, Ui.White, left, y, w);
+            Rule(root, left, y + 24, w);
+        }
+
+        private static void Rule(Transform root, float left, float y, float w) => Ui.Picture(root, null, Ui.Line, X(left + w / 2), Y(y), w, 1);
+
+        // A layer over the whole window, so that a section can be greyed out as one.
+        private static CanvasGroup Layer(Transform parent)
+        {
+            var g = Ui.Node(parent, 0, 0, W, H).gameObject.AddComponent<CanvasGroup>();
+            g.blocksRaycasts = false; g.interactable = false;
+            return g;
+        }
+
         private static void Build()
         {
             Ui.Prepare();
+            Buttons.Clear(); Sliders.Clear(); Tiles.Clear();
             _canvas = Ui.Canvas("RapidReload menu", 30001);
             _canvas.gameObject.AddComponent<GraphicRaycaster>();
             var shade = Ui.Picture(_canvas, null, new Color(0, 0, 0, 0.55f), 0, 0, 0, 0);
@@ -99,92 +127,136 @@ namespace RapidReload
             var fill = Ui.Frame(_canvas, Ui.Window, 0, 0, W, H);
             var root = fill.transform;
             _window = root.parent.GetComponent<RectTransform>();
-            Ui.Picture(root, null, Ui.Line, 0, H / 2 - 40, W - 2, 1);
-            _titleBar = Ui.Picture(root, null, Ui.Header, 0, H / 2 - 20, W - 2, 38).rectTransform;
-            Ui.Label(root, "RAPIDRELOAD", 20, Ui.Text, TextAlignmentOptions.Left, -W / 2 + 216, H / 2 - 20, 400, 38);
-            AddButton(root, W / 2 - 21, H / 2 - 20, 38, 38, () => "X", Hide, null);
+            _titleBar = Ui.Picture(root, null, Ui.Header, 0, Y(144), W - 2, 42).rectTransform;
+            Ui.Picture(root, null, Ui.Line, 0, Y(166), W - 2, 1);
+            Words(root, "RAPIDRELOAD", 20, Ui.Text, 47, 144, 400);
+            AddButton(root, 1249, 144, 42, 42, () => "X", Hide);
 
-            // Left: the large preview
-            Ui.Frame(root, Ui.Cell, -350, 106, 480, 570);
-            _big = new Drum(root, -350, 154, 390);
-            _bigInfo = Ui.Label(root, "", 20, Ui.Faint, TextAlignmentOptions.Center, -350, -74, 460, 30);
-            AddButton(root, -433, -134, 162, 40, () => "LOAD", () => { _unload = false; Restart(); }, () => !_unload);
-            AddButton(root, -267, -134, 162, 40, () => "UNLOAD", () => { _unload = true; Restart(); }, () => _unload);
-
-            // Right: style tabs, then settings
-            for (int i = 0; i < StyleNames.Length; i++)
+            // Magazine sizes: each tab runs at its own speed and picks the settings below
+            Heading(root, "Magazine size", 55, 190, 1190);
+            for (int i = 0; i < Core.Sizes.Length; i++)
             {
-                int style = i;
-                AddButton(root, -5 + i * 168, 371, 166, 40, () => StyleNames[style], () => Plugin.Style.Value = style, () => Plugin.Style.Value == style, 15);
-            }
-            float y = 310;
-            AddSlider(root, ref y, "Preview magazine", 5, 100, 1, () => _size, v => { _size = (int)v; _t = _hold = 0; }, v => ((int)v).ToString());
-            AddSlider(root, ref y, "Load one round", 0.1f, 2, 0.05f, Plugin.LoadSeconds, v => v.ToString("0.00") + " s");
-            AddSlider(root, ref y, "Unload one round", 0.1f, 2, 0.05f, Plugin.UnloadSeconds, v => v.ToString("0.00") + " s");
-            AddSlider(root, ref y, "Speed-up per round at 100 rounds", 0, 80, 5, Plugin.SpeedUp, v => v.ToString("0") + "%");
-            AddSlider(root, ref y, "Faster when empty, slower when full", 0, 50, 5, Plugin.Tilt, v => v < 0.5f ? "off" : v.ToString("0") + "%");
-            AddSlider(root, ref y, "Size on the magazine", 60, 150, 5, Plugin.DrumSize, v => v.ToString("0") + "%");
-            AddCheck(root, -88, -134, 200, "Use these timings", Plugin.Enabled);
-            AddCheck(root, 122, -134, 190, "Show on magazine", Plugin.ShowDrum);
-            AddButton(root, 457, -134, 250, 40, () => TextNames[Plugin.CentreText.Value],
-                () => Plugin.CentreText.Value = (Plugin.CentreText.Value + 1) % 4, null, 18);
-
-            // Bottom: every size at its own speed, laid out like inventory cells
-            for (int i = 0; i < Sizes.Length; i++)
-            {
-                float x = (i - 2.5f) * 197.4f; int n = Sizes[i];
-                var cell = Ui.Frame(root, Ui.Cell, x, -286, 193, 200);
-                Tiles.Add(new Tile { Size = n, Drum = new Drum(root, x, -288, 140), Info = Ui.Label(root, "", 16, Ui.Faint, TextAlignmentOptions.Center, x, -372, 184, 22) });
-                Ui.Label(root, n.ToString(), 18, Ui.Text, TextAlignmentOptions.Left, x - 42, -200, 92, 22);
+                float x = 152.5f + i * 199f; int n = Core.Sizes[i];
+                var cell = Ui.Frame(root, Ui.Cell, X(x), Y(305), 195, 161);
+                Words(root, n.ToString(), 26, Ui.White, x - 87, 245, 80);
+                var total = Ui.Label(root, "", 16, Ui.Text, TextAlignmentOptions.Right, X(x + 37), Y(245), 100, 24);
+                var drum = new Drum(root, X(x), Y(307), 100);
+                var info = Ui.Label(root, "", 15, Ui.Faint, TextAlignmentOptions.Center, X(x), Y(371), 191, 22);
+                Tiles.Add(new Tile { Size = n, Drum = drum, Total = total, Info = info });
                 Buttons.Add(new Button { Kind = Kind.Cell, Hit = cell.rectTransform, Fill = cell, Line = Outline(cell), Click = () => { _size = n; _t = _hold = 0; }, On = () => _size == n });
             }
 
-            AddButton(root, -128, -419, 250, 40, () => "RESET TO DEFAULTS", Reset, null);
-            AddButton(root, 128, -419, 250, 40, () => "CLOSE", Hide, null);
+            // Left: the large preview
+            Ui.Frame(root, Ui.Cell, X(255), Y(712), 400, 615);
+            _big = new Drum(root, X(255), Y(664), 340);
+            _bigInfo = Ui.Label(root, "", 19, Ui.Text, TextAlignmentOptions.Center, X(255), Y(869), 390, 30);
+            AddButton(root, 162, 918, 180, 44, () => "LOAD", () => { _unload = false; Restart(); }, () => !_unload);
+            AddButton(root, 347, 918, 180, 44, () => "UNLOAD", () => { _unload = true; Restart(); }, () => _unload);
+
+            // Right: timing for every magazine
+            Func<bool> custom = () => Plugin.Enabled.Value;
+            Heading(root, "Timing, all magazines", 483, 424, 762);
+            AddCheck(root, 1053, 424, 192, "Use custom timings", Plugin.Enabled);
+            _timing = Layer(root);
+            AddSlider(_timing.transform, 483, 498, 277, 811, 78, Titled("Load one round", Plugin.LoadSeconds, Seconds), 0.1f, 2, 0.05f,
+                () => Plugin.LoadSeconds.Value, v => Plugin.LoadSeconds.Value = v, Seconds, custom);
+            AddSlider(_timing.transform, 878, 498, 277, 1206, 78, Titled("Unload one round", Plugin.UnloadSeconds, Seconds), 0.1f, 2, 0.05f,
+                () => Plugin.UnloadSeconds.Value, v => Plugin.UnloadSeconds.Value = v, Seconds, custom);
+
+            // The picked size
+            _one = Layer(root);
+            var one = _one.transform;
+            _heading = Words(one, "", 19, Ui.White, 483, 543, 762);
+            Rule(one, 483, 567, 762);
+            AddSlider(one, 483, 613, 626, 1187, 116,
+                () => "Speed change per round <color=#7E8079>(default " + Percent((float)Plugin.Change[Pick].DefaultValue) + ")</color>", -50, 80, 5,
+                () => Plugin.Change[Pick].Value, v => Plugin.Change[Pick].Value = v, Percent, custom);
+            _starts = Layer(one);
+            AddSlider(_starts.transform, 483, 668, 626, 1187, 116, () => "Starts when the mag is <color=#7E8079>(default empty)</color>", 0, 95, 5,
+                () => Plugin.StartsAt[Pick].Value, v => Plugin.StartsAt[Pick].Value = v, v => v < 0.5f ? "empty" : v.ToString("0") + "% full",
+                () => custom() && Plugin.Change[Pick].Value != 0f);
+            _plain = Ui.Picture(one, null, Ui.Empty, 0, Y(709), 1, 34);
+            _changed = Ui.Picture(one, null, Ui.Ice, 0, Y(709), 1, 34);
+            _plainText = Ui.Label(one, "", 16, Ui.White, TextAlignmentOptions.Center, 0, Y(709), 200, 34);
+            _changedText = Ui.Label(one, "", 16, Ui.Black, TextAlignmentOptions.Center, 0, Y(709), 200, 34);
+            _say = Ui.Label(one, "", 18, Ui.Text, TextAlignmentOptions.Left, X(864), Y(743), 762, 28);
+            Words(one, "Other sizes use the nearest one, so a 50 uses the 45 settings.", 16, Ui.Faint, 483, 788, 560);
+            AddButton(one, 1149, 787, 192, 44, () => "APPLY TO ALL SIZES", ApplyToAll, null, 17, custom);
+
+            // Look
+            Heading(root, "Look", 483, 839, 762);
+            for (int i = 0; i < StyleNames.Length; i++)
+            {
+                int style = i;
+                AddButton(root, 577 + i * 191.33f, 891, 188, 44, () => StyleNames[style], () => Plugin.Style.Value = style, () => Plugin.Style.Value == style, 16);
+            }
+            AddSlider(root, 483, 960, 626, 1187, 116, Titled("Size on the magazine", Plugin.DrumSize, Size), 60, 150, 5,
+                () => Plugin.DrumSize.Value, v => Plugin.DrumSize.Value = v, Size, null);
+            AddCheck(root, 483, 998, 190, "Show on magazine", Plugin.ShowDrum);
+            AddButton(root, 1128, 998, 234, 40, () => "CENTRE TEXT: " + TextNames[Plugin.CentreText.Value],
+                () => Plugin.CentreText.Value = (Plugin.CentreText.Value + 1) % 4, null, 16);
+
+            AddButton(root, 527, 1060, 240, 44, () => "RESET TO DEFAULTS", Reset);
+            AddButton(root, 773, 1060, 240, 44, () => "CLOSE", Hide);
+        }
+
+        private static string Seconds(float v) => v.ToString("0.00") + " s";
+        private static string Size(float v) => v.ToString("0") + "%";
+        private static string Percent(float v) => v > 0.5f ? v.ToString("0") + "% faster" : v < -0.5f ? (-v).ToString("0") + "% slower" : "no change";
+
+        private static Func<string> Titled(string name, ConfigEntry<float> e, Func<float, string> show)
+        {
+            string title = name + " <color=#7E8079>(" + show((float)e.DefaultValue) + ")</color>";
+            return () => title;
         }
 
         private static Image Outline(Image fill) => fill.transform.parent.GetComponent<Image>();
 
-        private static void AddButton(Transform root, float x, float y, float w, float h, Func<string> text, Action click, Func<bool> on, float size = 19)
+        private static void AddButton(Transform root, float cx, float cy, float w, float h, Func<string> text, Action click, Func<bool> on = null, float size = 18, Func<bool> live = null)
         {
-            var fill = Ui.Frame(root, Ui.Header, x, y, w, h);
-            Buttons.Add(new Button { Kind = Kind.Push, Hit = fill.rectTransform, Fill = fill, Line = Outline(fill), Click = click, On = on, Text = text,
-                Label = Ui.Label(root, text(), size, Ui.Text, TextAlignmentOptions.Center, x, y, w, h) });
+            var fill = Ui.Frame(root, Ui.Header, X(cx), Y(cy), w, h);
+            Buttons.Add(new Button { Kind = Kind.Push, Hit = fill.rectTransform, Fill = fill, Line = Outline(fill), Click = click, On = on, Text = text, Live = live,
+                Label = Ui.Label(root, text(), size, Ui.Text, TextAlignmentOptions.Center, X(cx), Y(cy), w, h) });
         }
 
-        private static void AddCheck(Transform root, float left, float y, float w, string name, ConfigEntry<bool> e)
+        private static void AddCheck(Transform root, float left, float cy, float w, string name, ConfigEntry<bool> e)
         {
-            var box = Ui.Frame(root, Ui.Black, left + 12, y, 24, 24);
-            Buttons.Add(new Button { Kind = Kind.Check, Hit = Ui.Node(root, left + w / 2, y, w, 40), Fill = box, Line = Outline(box),
+            var box = Ui.Frame(root, Ui.Black, X(left + 12), Y(cy), 24, 24);
+            Buttons.Add(new Button { Kind = Kind.Check, Hit = Ui.Node(root, X(left + w / 2), Y(cy), w, 40), Fill = box, Line = Outline(box),
                 Tick = Ui.Picture(box.transform, null, Ui.Text, 0, 0, 14, 14), Click = () => e.Value = !e.Value, On = () => e.Value,
-                Label = Ui.Label(root, name, 19, Ui.Text, TextAlignmentOptions.Left, left + w / 2 + 34, y, w, 30) });
+                Label = Words(root, name, 18, Ui.Text, left + 34, cy, w - 34) });
         }
 
-        private static void AddSlider(Transform root, ref float y, string name, float min, float max, float step, ConfigEntry<float> e, Func<float, string> show) =>
-            AddSlider(root, ref y, name + " <color=#7E8079>(default " + show((float)e.DefaultValue) + ")</color>", min, max, step, () => e.Value, v => e.Value = v, show);
-
-        private static void AddSlider(Transform root, ref float y, string name, float min, float max, float step, Func<float> get, Action<float> set, Func<float, string> show)
+        /// <param name="y">height of the track; the name sits above it and the value box to the right</param>
+        private static void AddSlider(Transform root, float left, float y, float w, float boxX, float boxW, Func<string> title,
+            float min, float max, float step, Func<float> get, Action<float> set, Func<float, string> show, Func<bool> live)
         {
-            const float left = -88, w = 560, x = left + w / 2;
-            Ui.Label(root, name, 19, Ui.Text, TextAlignmentOptions.Left, x, y + 14, w, 26);
-            var s = new Slider { Min = min, Max = max, Step = step, Width = w, Get = get, Set = set, Show = show };
-            Ui.Frame(root, Ui.Black, 537, y + 1, 90, 34);
-            s.Value = Ui.Label(root, "", 19, Ui.Text, TextAlignmentOptions.Center, 537, y + 1, 90, 34);
-            Ui.Picture(root, null, Ui.Line, x, y - 12, w, 4);
-            s.Fill = Ui.Picture(root, null, Ui.Text, left, y - 12, 0, 4).rectTransform;
+            var s = new Slider { Min = min, Max = max, Step = step, Left = X(left), Y = Y(y), Width = w, Get = get, Set = set, Show = show, Title = title, Live = live };
+            s.Name = Words(root, title(), 18, Ui.Text, left, y - 28, w);
+            Ui.Frame(root, Ui.Black, X(boxX), Y(y - 12), boxW, 36);
+            s.Value = Ui.Label(root, "", 18, Ui.Text, TextAlignmentOptions.Center, X(boxX), Y(y - 12), boxW, 36);
+            Ui.Picture(root, null, Ui.Line, X(left + w / 2), Y(y), w, 4);
+            s.Fill = Ui.Picture(root, null, Ui.Text, X(left), Y(y), 0, 4).rectTransform;
             s.Fill.pivot = new Vector2(0, 0.5f);
-            s.KnobImage = Ui.Picture(root, null, Ui.Text, x, y - 12, 10, 20);
+            s.KnobImage = Ui.Picture(root, null, Ui.Text, X(left), Y(y), 12, 24);
             s.Knob = s.KnobImage.rectTransform;
-            s.Hit = Ui.Node(root, x, y - 6, w + 20, 52);
+            s.Hit = Ui.Node(root, X(left + w / 2), Y(y), w + 20, 34);
             Sliders.Add(s);
-            y -= 70;
+        }
+
+        private static void ApplyToAll()
+        {
+            float change = Plugin.Change[Pick].Value, starts = Plugin.StartsAt[Pick].Value;
+            for (int i = 0; i < Core.Sizes.Length; i++) { Plugin.Change[i].Value = change; Plugin.StartsAt[i].Value = starts; }
         }
 
         private static void Reset()
         {
-            foreach (var e in new[] { Plugin.LoadSeconds, Plugin.UnloadSeconds, Plugin.SpeedUp, Plugin.Tilt, Plugin.DrumSize })
-                e.Value = (float)e.DefaultValue;
+            foreach (var e in new[] { Plugin.LoadSeconds, Plugin.UnloadSeconds, Plugin.DrumSize }) e.Value = (float)e.DefaultValue;
+            foreach (var e in Plugin.Change) e.Value = (float)e.DefaultValue;
+            foreach (var e in Plugin.StartsAt) e.Value = (float)e.DefaultValue;
             Plugin.Enabled.Value = true; Plugin.ShowDrum.Value = true; Plugin.CentreText.Value = (int)Plugin.CentreText.DefaultValue; Plugin.Style.Value = (int)Plugin.Style.DefaultValue;
+            Restart();
         }
 
         // ---- input ----
@@ -196,7 +268,7 @@ namespace RapidReload
             if (Input.GetMouseButtonDown(0))
             {
                 foreach (var s in Sliders)
-                    if (RectTransformUtility.RectangleContainsScreenPoint(s.Hit, at, null))
+                    if ((s.Live == null || s.Live()) && RectTransformUtility.RectangleContainsScreenPoint(s.Hit, at, null))
                     {
                         _drag = s;
                         Plugin.File.SaveOnConfigSet = false;   // write the file once, when the slider is released
@@ -204,7 +276,7 @@ namespace RapidReload
                     }
                 if (_drag == null)
                     foreach (var b in Buttons)
-                        if (RectTransformUtility.RectangleContainsScreenPoint(b.Hit, at, null)) { b.Click(); return; }
+                        if ((b.Live == null || b.Live()) && RectTransformUtility.RectangleContainsScreenPoint(b.Hit, at, null)) { b.Click(); return; }
                 if (_drag == null && RectTransformUtility.RectangleContainsScreenPoint(_titleBar, at, null) &&
                     RectTransformUtility.ScreenPointToLocalPointInRectangle(_canvas, at, null, out var from))
                 {
@@ -216,13 +288,13 @@ namespace RapidReload
             {
                 if (!Input.GetMouseButton(0)) _moving = false;
                 else if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_canvas, at, null, out var to))
-                    _window.anchoredPosition = new Vector2(Mathf.Clamp(to.x + _grab.x, -900f, 900f), Mathf.Clamp(to.y + _grab.y, -700f, 90f));
+                    _window.anchoredPosition = new Vector2(Mathf.Clamp(to.x + _grab.x, -900f, 900f), Mathf.Clamp(to.y + _grab.y, -700f, 50f));
                 return;
             }
             if (_drag == null) return;
             if (!Input.GetMouseButton(0)) { EndDrag(); return; }
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_drag.Hit, at, null, out var p)) return;
-            float v = Mathf.Lerp(_drag.Min, _drag.Max, p.x / _drag.Width + 0.5f);
+            float v = Mathf.Lerp(_drag.Min, _drag.Max, p.x / _drag.Width + 0.5f);   // Hit is centred on the track
             v = Mathf.Clamp(_drag.Min + Mathf.Round((v - _drag.Min) / _drag.Step) * _drag.Step, _drag.Min, _drag.Max);
             if (Mathf.Abs(v - _drag.Get()) > 0.0001f) _drag.Set(v);
         }
@@ -238,22 +310,29 @@ namespace RapidReload
 
         private static void Paint(float dt)
         {
+            bool custom = Plugin.Enabled.Value;
+            var pace = Plugin.Pace(_size, _unload);
+            _timing.alpha = _one.alpha = custom ? 1f : 0.38f;
+            _starts.alpha = pace.Change != 0f ? 1f : 0.38f;
+
             foreach (var s in Sliders)
             {
                 float v = s.Get(), x = Mathf.InverseLerp(s.Min, s.Max, v) * s.Width;
                 s.Fill.sizeDelta = new Vector2(x, 4);
-                s.Knob.anchoredPosition = new Vector2(s.Fill.anchoredPosition.x + x, s.Knob.anchoredPosition.y);
-                s.KnobImage.color = _drag == s || _drag == null && Over(s.Hit) ? Ui.White : Ui.Text;
+                s.Knob.anchoredPosition = new Vector2(s.Left + x, s.Y);
+                bool live = s.Live == null || s.Live();
+                s.KnobImage.color = _drag == s || _drag == null && live && Over(s.Hit) ? Ui.White : Ui.Text;
+                SetText(s.Name, s.Title());
                 SetText(s.Value, s.Show(v));
             }
             foreach (var b in Buttons)
             {
                 bool on = b.On != null && b.On();
-                bool over = _drag == null && !_moving && Over(b.Hit);
+                bool over = _drag == null && !_moving && (b.Live == null || b.Live()) && Over(b.Hit);
                 b.Line.color = on || over ? Ui.Text : Ui.Line;
                 switch (b.Kind)
                 {
-                    case Kind.Cell: b.Fill.color = on ? Ui.Hover : Ui.Cell; break;
+                    case Kind.Cell: b.Fill.color = on ? Ui.Hover : Ui.Cell; if (on) b.Line.color = Ui.White; break;
                     case Kind.Check: b.Tick.enabled = on; b.Line.color = over ? Ui.White : Ui.Text; break;
                     default:
                         b.Fill.color = on ? Ui.Text : over ? Ui.Hover : Ui.Header;
@@ -262,29 +341,68 @@ namespace RapidReload
                         break;
                 }
             }
+            Explain(pace);
 
-            var pace = Plugin.Pace(_size, _unload);
             if (_t >= _size) { if ((_hold += dt) > 1.4f) _t = _hold = 0f; }
-            else _t = Mathf.Min(_size, _t + dt / pace.Round((int)_t));
+            else _t = Step(pace, _t, dt);
             Show(_big, _t, pace);
             SetText(_bigInfo, _size + "-round magazine, " + pace.Between(0, _size).ToString("0.0") + " s in total");
 
             bool all = true;
-            foreach (var x in Tiles)
+            float across = Mathf.Min(1.15f, Plugin.DrumSize.Value / 100f);
+            for (int i = 0; i < Tiles.Count; i++)
             {
+                var x = Tiles[i];
                 var p = Plugin.Pace(x.Size, _unload);
-                x.T = Mathf.Min(x.Size, x.T + dt / p.Round((int)x.T));
+                x.T = Step(p, x.T, dt);
                 all &= x.T >= x.Size;
+                x.Drum.Root.localScale = new Vector3(across, across, 1f);
                 Show(x.Drum, x.T, p);
-                SetText(x.Info, p.Round(0).ToString("0.00") + (p.Tilt != 0f ? " to " + p.Round(x.Size - 1).ToString("0.00") + " s, " : " s each, ") + p.Between(0, x.Size).ToString("0.0") + " s");
+                SetText(x.Total, p.Between(0, x.Size).ToString("0.0") + " s");
+                SetText(x.Info, Percent(p.Change) + (p.Change != 0f && p.Kick > 0 ? " from " + Plugin.StartsAt[i].Value.ToString("0") + "%" : ""));
             }
             if (all && (_rest += dt) > 2.5f) { _rest = 0f; foreach (var x in Tiles) x.T = 0f; }
         }
 
-        private static void Show(Drum d, float t, Core.Pace pace)
+        // The bar and the sentence that spell out what the picked size does.
+        private static void Explain(Core.Pace p)
         {
-            int n = pace.Capacity, done = Mathf.Min(n, Mathf.FloorToInt(t + 0.0001f));
-            d.Draw(n, _unload ? n - done : done, t - done, _unload, done < n, pace.Between(done, n) - (t - done) * pace.Round(done), Plugin.CentreText.Value);
+            int n = _size, k = p.Change == 0f ? n : p.Kick;
+            float plain = p.Seconds, other = p.Round(n - 1);
+            SetText(_heading, "Only " + n + "-round magazines");
+            float first = 762f * k / n, rest = 762f - first;
+            Segment(_plain, _plainText, 483, first - (k > 0 && k < n ? 2f : 0f), 762f, Seconds(plain) + " each");
+            Segment(_changed, _changedText, 483 + first, rest, 762f, Seconds(other) + " each");
+
+            string word = _unload ? "Unloading" : "Loading", fast = "<color=#93CFE0>" + Seconds(other) + "</color>";
+            SetText(_say, p.Change == 0f ? word + ": every round takes " + Seconds(plain) + "."
+                : k == 0 ? word + ": every round takes " + fast + " instead of " + Seconds(plain) + "."
+                : word + ": rounds 1 to " + k + " take " + Seconds(plain) + ", rounds " + (k + 1) + " to " + n + " take " + fast + ".");
+        }
+
+        private static void Segment(Image box, TextMeshProUGUI label, float left, float w, float whole, string text)
+        {
+            bool shown = w > 0.5f;
+            box.enabled = shown;
+            label.enabled = shown && w > whole * 0.18f;
+            if (!shown) return;
+            Ui.Place(box.rectTransform, X(left + w / 2f), Y(709), w, 34);
+            label.rectTransform.anchoredPosition = new Vector2(X(left + w / 2f), Y(709));
+            SetText(label, text);
+        }
+
+        // Moves a preview on by dt seconds, one round at a time so that each round keeps its own speed.
+        private static float Step(Core.Pace p, float t, float dt)
+        {
+            int n = p.Capacity, done = (int)(t + 0.0001f);
+            return done >= n ? n : Mathf.Min(n, t + dt / p.Round(_unload ? n - 1 - done : done));
+        }
+
+        private static void Show(Drum d, float t, Core.Pace p)
+        {
+            int n = p.Capacity, done = Mathf.Min(n, Mathf.FloorToInt(t + 0.0001f)), count = _unload ? n - done : done;
+            float left = done < n ? p.Between(count, _unload ? 0 : n) - (t - done) * p.Round(_unload ? count - 1 : count) : 0f;
+            d.Draw(n, count, t - done, _unload, done < n, left, Plugin.CentreText.Value, mark: p.Change != 0f ? p.Kick : -1);
         }
 
         private static bool Over(RectTransform rt) => RectTransformUtility.RectangleContainsScreenPoint(rt, _mouse, null);

@@ -114,6 +114,7 @@ namespace RapidReload
         internal readonly RectTransform Root;
         private readonly CanvasGroup _group;
         private readonly Image _pointer, _ring, _disc, _plate;
+        private Image _mark;
         private readonly TextMeshProUGUI _top, _bottom;
         private readonly Transform _slotLayer, _bulletLayer;
         private readonly List<Image> _slots = new List<Image>(), _bullets = new List<Image>();
@@ -145,7 +146,7 @@ namespace RapidReload
         /// <param name="text">0 none, 1 rounds, 2 rounds and time, 3 time</param>
         /// <param name="pixel">size of a screen pixel in drum units, to keep small blocks evenly spaced; 0 when drawn large</param>
         /// <param name="stop">the game is showing its stop button on top: turn red like the game's circle and clear the middle</param>
-        internal void Draw(int capacity, int count, float f, bool unload, bool active, float secondsLeft, int text, float pixel = 0f, bool stop = false)
+        internal void Draw(int capacity, int count, float f, bool unload, bool active, float secondsLeft, int text, float pixel = 0f, bool stop = false, int mark = -1)
         {
             if (stop) text = 0;
             var p = new Core.Pose(count, f, unload, active);
@@ -205,11 +206,31 @@ namespace RapidReload
                 _bullets[i].color = stop ? Color.red : new Color(1, 1, 1, Mathf.Min(1f, v * 2.5f));
             }
 
+            Mark(mark, capacity, step, style == 3 ? 0f : p.Turn, style == 1, pitchX, pitchY, blockY);
+
             var c = style != 2 || stop ? _ink : unload ? Ui.Ice : Ui.Bone;
             _pointer.color = c; _top.color = c; _bottom.color = style != 2 ? Ui.Grey : c;
             string time = secondsLeft.ToString("0.0") + "s";
             Set(_top, ref _topText, text == 3 ? time : text > 0 ? count + "/" + capacity : "");
             Set(_bottom, ref _bottomText, text == 2 ? time : "");
+        }
+
+        // A blue line where the speed changes: just before round "at", turning with the drum.
+        private void Mark(int at, int capacity, float step, float turn, bool blocks, float pitchX, float pitchY, float bottom)
+        {
+            if (at <= 0 || at >= capacity)
+            {
+                if (_mark != null) _mark.enabled = false;
+                return;
+            }
+            if (_mark == null) _mark = Ui.Picture(Root, null, Ui.Ice, 0, 0, 1, 1);
+            _mark.enabled = true;
+            if (blocks)
+            {
+                Ui.Place(_mark.rectTransform, ((at % 10 - 5f) * pitchX) * _u, (bottom + (at / 10 + 0.5f) * pitchY) * _u, 3f * _u, pitchY * _u);
+                _mark.rectTransform.localEulerAngles = new Vector3(0, 0, 0);
+            }
+            else Put(_mark.rectTransform, (at - 0.5f - turn) * step, 88f, 3f, 24f);
         }
 
         private static float Snap(float v, float pixel) => pixel > 0f ? Mathf.Max(2f, Mathf.Round(v / pixel)) * pixel : v;

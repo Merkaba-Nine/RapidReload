@@ -13,8 +13,7 @@ By **Merkaba Nine**.
 ## What it does
 
 - **Your own timings.** Loading and unloading have separate speeds, from 0.1 to 2 seconds per round.
-- **Quicker big magazines.** Above 30 rounds, each round takes a little less time. At 100 rounds it takes half as long by default, and you can change that.
-- **Faster when empty, slower when full (optional).** The first rounds go in quickly and the last ones take longer, as if the spring were pushing back. It's off by default.
+- **A speed for each magazine size.** Set how much faster or slower 10, 20, 30, 45, 60 and 100-round magazines go, and how full the magazine is when that starts. Other sizes use the nearest.
 - **One mark per round.** A 30-round magazine shows 30 marks and a 100-round drum shows 100. They fill or empty in step with the real count.
 - **Time left** is shown in the middle. You can switch it to the round count, both or nothing.
 - **Sound in step.** The game's own loading sound plays with every round, so it follows your timings.
@@ -44,19 +43,21 @@ By **Merkaba Nine**.
 
 ## Settings
 
-Press **F7** while your mouse cursor is showing (main menu, stash or inventory). The menu has a live preview, and changes save and apply straight away.
+Press **F7** while your mouse cursor is showing (main menu, stash or inventory). Changes save and apply straight away.
 
 ![The F7 settings menu](images/menu.gif)
 
-| Setting | Default | Range |
-| --- | --- | --- |
-| Load one round | 0.85 s | 0.10 to 2.00 s |
-| Unload one round | 0.50 s | 0.10 to 2.00 s |
-| Speed-up per round at 100 rounds | 50% | 0 to 80% |
-| Faster when empty, slower when full | Off | Off to 50% |
-| Size on the magazine | 100% | 60 to 150% |
+Pick a magazine size along the top. The large preview runs at its speed, a bar and a sentence spell out how long each round takes, and a blue mark shows where the change starts.
 
-At 30%, the first round into an empty magazine is 30% quicker and the last round into a full one is 30% slower, in even steps between. Filling a whole magazine still takes the same time, but topping up a nearly full one takes longer. It affects loading only, not unloading.
+| Setting | Applies to | Default | Range |
+| --- | --- | --- | --- |
+| Load one round | All magazines | 0.85 s | 0.10 to 2.00 s |
+| Unload one round | All magazines | 0.50 s | 0.10 to 2.00 s |
+| Speed change per round | The picked size | See below | 50% slower to 80% faster |
+| Starts when the mag is | The picked size | Empty | Empty to 95% full |
+| Size on the magazine | The display | 100% | 60 to 150% |
+
+The speed change starts at none for 10, 20 and 30 rounds, 10% faster for 45, 20% faster for 60 and 50% faster for 100. "40% faster" means each of those rounds takes 40% less time. When unloading, the same rounds are the faster or slower ones. **Apply to all sizes** copies the picked size's two settings to the rest.
 
 You can also choose the style and the text in the middle, go back to the game's own circle while keeping your timings, and reset everything to defaults. The F7 key can be changed in `BepInEx/config/com.merkabanine.rapidreload.cfg`.
 

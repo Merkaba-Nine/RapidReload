@@ -29,13 +29,16 @@ namespace RapidReload
         internal float LastTick, StartedAt, EndedAt = -1f;
         private bool _byClock;
         private float _slowest;
-        private int _paced = -1;   // the count whose round, or the one after it, already has its own delay set
+        private int _paced = -1;   // the count whose following round already has its delay set
+        private int _waits;        // how many waits the game has started
         /// <summary>Extra wait before the first round, while another mod's hands draw the magazine.</summary>
         internal float Lead;
 
         internal bool Active => EndedAt < 0f && (Unload ? Count > Target : Count < Target);
         /// <summary>Seconds for the round being moved now.</summary>
-        internal float PerRound => Pace.Round(Count);
+        internal float PerRound => Pace.Round(Under(Unload ? Start - Count : Count - Start));
+        // Rounds beneath the one moved n-th in this session (0 = the first).
+        private int Under(int n) => Math.Max(0, Unload ? Start - 1 - n : Start + n);
         private float LeadNow => Count == Start ? Lead : 0f;   // only the first round waits
         internal float Fraction => Active ? Mathf.Clamp01((Time.realtimeSinceStartup - LastTick - LeadNow) / PerRound) : 0f;
         internal float SecondsLeft => Active ? Mathf.Max(0f, Pace.Between(Count, Target) - Fraction * PerRound
@@ -49,7 +52,6 @@ namespace RapidReload
             if (!pace.Same(Pace) && !_byClock)   // menu changed while loading
             {
                 Pace = pace; _paced = -1; SetSpeed(PerRound);
-                if (pace.Tilt != 0f) RoundWait.Prepare();
                 _slowest = Math.Max(_slowest, PerRound);
             }
             float time = Time.realtimeSinceStartup;
@@ -59,15 +61,15 @@ namespace RapidReload
             {
                 // The magazine's own count is not moving, so follow the clock until loading ends.
                 if (!_byClock) { _byClock = true; Plugin.L.LogWarning("Magazine count did not change after one round. Drum is following the clock."); }
-                int n = 0, way = Unload ? -1 : 1, last = Math.Abs(Target - Start) - 1;
+                int n = 0, last = Math.Abs(Target - Start) - 1;
                 float began = StartedAt, next;
-                while (n < last && time >= (next = began + Pace.Round(Start + way * n) + (n == 0 ? Lead : 0f))) { began = next; n++; }
-                now = Start + way * n;
+                while (n < last && time >= (next = began + Pace.Round(Under(n)) + (n == 0 ? Lead : 0f))) { began = next; n++; }
+                now = Start + (Unload ? -n : n);
                 if (now != Count) { Count = now; LastTick = began; }
             }
             else if (now != Count) { Count = now; LastTick = time; }
-            // In case RoundWait did not see this round begin, set the next round's delay while this one is running.
-            if (Pace.Tilt != 0f && _paced != Count && Fraction >= 0.5f) { _paced = Count; SetSpeed(Pace.Round(Count + 1)); }
+            // If the game's wait could not be hooked, set the next round's delay while this one is running.
+            if (_waits == 0 && _paced != Count && Fraction >= 0.5f) { _paced = Count; SetSpeed(Pace.Round(Under(Math.Abs(Count - Start) + 1))); }
             if (over)
             {
                 EndedAt = time;
@@ -75,13 +77,14 @@ namespace RapidReload
             }
         }
 
-        /// <summary>The game is about to wait for the next round, so give that round its own delay.</summary>
+        /// <summary>
+        /// The game is about to start a wait, so give that round its own delay. It starts each wait before it has
+        /// moved the round before, so the magazine's count is one behind here: count the waits instead.
+        /// </summary>
         internal void RoundBegins()
         {
-            if (Pace.Tilt == 0f || EndedAt >= 0f) return;
-            int have = _byClock ? Count : Mag.Count;
-            _paced = have;
-            SetSpeed(Pace.Round(have));
+            if (EndedAt >= 0f) return;
+            SetSpeed(Pace.Round(Under(_waits++)));
         }
 
         internal static bool IsMine(InventoryController c)
@@ -99,59 +102,67 @@ namespace RapidReload
         {
             int cap = Math.Max(1, mag.MaxCount), have = mag.Count;
             var pace = Plugin.Pace(cap, unload);
-            if (pace.Tilt != 0f) RoundWait.Prepare();
             int target = unload ? Math.Max(0, have - rounds) : Math.Min(cap, have + rounds);
-            float per = pace.Round(have);
+            float per = pace.Round(Math.Max(0, unload ? have - 1 : have));
             Current = new Session
             {
                 SetSpeed = setSpeed, Mag = mag, Unload = unload, Capacity = cap, Start = have, Count = have, Pace = pace, Target = target,
                 LastTick = Time.realtimeSinceStartup, StartedAt = Time.realtimeSinceStartup
             };
-            Plugin.L.LogInfo($"{(unload ? "Unloading" : "Loading")} {rounds} rounds, {have}/{cap}, {per:0.000}s each{(pace.Tilt != 0f ? $", rising to {pace.Round(target - 1):0.000}s" : "")}");
+            Plugin.L.LogInfo($"{(unload ? "Unloading" : "Loading")} {rounds} rounds, {have}/{cap}, {per:0.000}s each{(pace.Change != 0f ? $", {pace.Change:0}% quicker from round {pace.Kick + 1}" : "")}");
             setSpeed(per);
         }
     }
 
-    /// <summary>
-    /// The game's wait before each round. Hooked only once "faster when empty" is in use, to give each round its own delay.
-    /// </summary>
+    /// <summary>The game's wait before each round, hooked to give every round its own delay.</summary>
     internal static class RoundWait
     {
-        private static bool _looked;
-
-        internal static void Prepare()
+        internal static void Hook()
         {
-            if (_looked) return;
-            _looked = true;
+            var h = new Harmony("com.merkabanine.rapidreload.pace");
+            Add(h, Find(typeof(LoadProcess), "method_5"), nameof(Loading));
+            Add(h, Find(typeof(UnloadProcess), "method_4"), nameof(Unloading));
+        }
+
+        private static void Add(Harmony h, MethodInfo wait, string prefix)
+        {
             try
             {
-                var wait = Find();
-                if (wait == null) { Plugin.L.LogWarning("The wait before each round was not found. Each round's delay is set during the round before it."); return; }
-                new Harmony("com.merkabanine.rapidreload.pace").Patch(wait,
-                    prefix: new HarmonyMethod(typeof(RoundWait), nameof(Prefix)) { priority = Priority.First });   // before other mods read the delay
+                if (wait == null) { Plugin.L.LogWarning($"The {prefix} wait was not found. Each round's delay is set during the round before it."); return; }
+                // Ahead of anything else that reads the delay, this mod's loading animation sync included.
+                h.Patch(wait, prefix: new HarmonyMethod(typeof(RoundWait), prefix) { priority = Priority.First + 100 });
             }
             catch (Exception e) { Plugin.L.LogWarning("Each round's delay is set during the round before it: " + e.Message); }
         }
 
-        internal static MethodInfo Find()
+        internal static MethodInfo Find(Type process, string name)
         {
 #if SPT41
-            return AccessTools.Method(typeof(LoadProcess), "method_5");
+            return AccessTools.Method(process, name);
 #else
             // The name can differ between game builds, so go by shape: no parameters, returns a plain Task.
-            foreach (var m in typeof(LoadProcess).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            foreach (var m in process.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                 if (m.ReturnType == typeof(Il2CppSystem.Threading.Tasks.Task) && m.GetParameters().Length == 0) return m;
             return null;
 #endif
         }
 
-        private static void Prefix(LoadProcess __instance)
+        private static void Loading(LoadProcess __instance)
         {
             try
             {
                 var s = Session.Current;
-                if (s == null || s.Unload || s.Mag != __instance._magazine) return;
-                s.RoundBegins();
+                if (s != null && !s.Unload && s.Mag == __instance._magazine) s.RoundBegins();
+            }
+            catch (Exception e) { Plugin.L.LogError("Round delay: " + e); }
+        }
+
+        private static void Unloading(UnloadProcess __instance)
+        {
+            try
+            {
+                var s = Session.Current;
+                if (s != null && s.Unload && s.Mag == __instance._magazine) s.RoundBegins();
             }
             catch (Exception e) { Plugin.L.LogError("Round delay: " + e); }
         }
