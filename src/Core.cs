@@ -12,6 +12,37 @@ namespace RapidReload
             return Math.Max(0.03f, baseSeconds * (1f - speedUpPercent / 100f * k));
         }
 
+        /// <summary>
+        /// The delay of every round in one magazine. With a tilt, the first round into an empty magazine is that many
+        /// percent quicker and the last one that many percent slower, in even steps, so a full load takes the same time.
+        /// </summary>
+        public readonly struct Pace
+        {
+            public readonly int Capacity;
+            public readonly float Seconds, Tilt;
+
+            public Pace(int capacity, float seconds, float tiltPercent) { Capacity = capacity; Seconds = seconds; Tilt = tiltPercent; }
+
+            /// <summary>Seconds for the round that goes in on top of "have" others.</summary>
+            public float Round(int have)
+            {
+                if (Tilt == 0f || Capacity < 2) return Seconds;
+                float full = Math.Clamp(have / (Capacity - 1f), 0f, 1f);
+                return Math.Max(0.03f, Seconds * (1f + Tilt / 100f * (2f * full - 1f)));
+            }
+
+            /// <summary>Seconds to get from one count to another, up or down.</summary>
+            public float Between(int from, int to)
+            {
+                if (Tilt == 0f) return Math.Abs(to - from) * Seconds;
+                float sum = 0f;
+                for (int i = Math.Min(from, to); i < Math.Max(from, to); i++) sum += Round(i);
+                return sum;
+            }
+
+            public bool Same(Pace other) => Capacity == other.Capacity && Seconds == other.Seconds && Tilt == other.Tilt;
+        }
+
         public static float Ease(float x) =>
             x < 0.5f ? 4f * x * x * x : 1f - MathF.Pow(-2f * x + 2f, 3f) / 2f;
 

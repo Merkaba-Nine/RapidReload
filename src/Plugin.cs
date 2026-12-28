@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace RapidReload
 {
-    [BepInPlugin("com.merkabanine.rapidreload", "MerkabaNine-RapidReload", "1.0.0")]
+    [BepInPlugin("com.merkabanine.rapidreload", "MerkabaNine-RapidReload", "1.1.0")]
 #if SPT41
     public class Plugin : BaseUnityPlugin
 #else
@@ -21,7 +21,7 @@ namespace RapidReload
         internal static ManualLogSource L;
         internal static ConfigFile File;
         internal static ConfigEntry<bool> Enabled, ShowDrum;
-        internal static ConfigEntry<float> LoadSeconds, UnloadSeconds, SpeedUp, DrumSize;
+        internal static ConfigEntry<float> LoadSeconds, UnloadSeconds, SpeedUp, Tilt, DrumSize;
         internal static ConfigEntry<int> CentreText, Style;
         internal static ConfigEntry<KeyCode> MenuKey;
 
@@ -40,6 +40,7 @@ namespace RapidReload
             LoadSeconds = Float("Timing", "LoadSeconds", 0.85f, 0.1f, 2f, "Seconds to load one round.");
             UnloadSeconds = Float("Timing", "UnloadSeconds", 0.5f, 0.1f, 2f, "Seconds to unload one round.");
             SpeedUp = Float("Timing", "SpeedUpAt100", 50f, 0f, 80f, "How much shorter the delay per round is at 100 rounds, in percent. Fades to nothing at 30 rounds.");
+            Tilt = Float("Timing", "FasterWhenEmpty", 0f, 0f, 50f, "Loading only. How much quicker the first round into an empty magazine is, and how much slower the last round into a full one, in percent. A full load takes the same time. 0 = every round takes equally long.");
             ShowDrum = Config.Bind("Drum", "ShowDrum", true, "Show the chosen style on the magazine in place of the game's own loading circle.");
             Style = Config.Bind("Drum", "DrumStyle", 0, new ConfigDescription("0 = square drum, 1 = magazine blocks, 2 = bullet drum, 3 = square ring.", new AcceptableValueRange<int>(0, 3)));
             DrumSize = Float("Drum", "SizeOnMagazine", 100f, 60f, 150f, "Size in percent. 100 fills the width of the magazine's inventory cell.");
@@ -65,8 +66,8 @@ namespace RapidReload
         private ConfigEntry<float> Float(string section, string key, float value, float min, float max, string text) =>
             Config.Bind(section, key, value, new ConfigDescription(text, new AcceptableValueRange<float>(min, max)));
 
-        internal static float PerRound(int capacity, bool unload) =>
-            Core.SecondsPerRound(capacity, unload ? UnloadSeconds.Value : LoadSeconds.Value, SpeedUp.Value);
+        internal static Core.Pace Pace(int capacity, bool unload) => new Core.Pace(capacity,
+            Core.SecondsPerRound(capacity, unload ? UnloadSeconds.Value : LoadSeconds.Value, SpeedUp.Value), unload ? 0f : Tilt.Value);
     }
 
     public sealed class Runner : MonoBehaviour

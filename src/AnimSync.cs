@@ -35,26 +35,13 @@ namespace RapidReload
                 _pending = AccessTools.Field(session, "DrawPhasePending");
                 var plugin = AccessTools.TypeByName("Manimal.LoadAmmoAnim.Plugin");
                 _speed = plugin != null ? plugin.GetField("AnimationSpeed") : null;   // only some versions have it
-                var wait = Wait();
+                var wait = RoundWait.Find();
                 if (_find == null || _pending == null || wait == null) return;
                 new Harmony("com.merkabanine.rapidreload.animsync").Patch(wait,
                     prefix: new HarmonyMethod(typeof(AnimSync), nameof(Prefix)) { priority = Priority.First });   // before it clears its flag
                 Plugin.L.LogInfo("Ammo Loading Animations found: the first round's draw is counted in the time left.");
             }
             catch (Exception e) { Plugin.L.LogWarning("Loading animation timing not adjusted: " + e.Message); }
-        }
-
-        // The game's wait before each round.
-        private static MethodInfo Wait()
-        {
-#if SPT41
-            return AccessTools.Method(typeof(LoadProcess), "method_5");
-#else
-            // The name can differ between game builds, so go by shape: no parameters, returns a plain Task.
-            foreach (var m in typeof(LoadProcess).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-                if (m.ReturnType == typeof(Il2CppSystem.Threading.Tasks.Task) && m.GetParameters().Length == 0) return m;
-            return null;
-#endif
         }
 
         private static void Prefix(LoadProcess __instance)

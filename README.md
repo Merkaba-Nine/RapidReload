@@ -14,6 +14,7 @@ By **Merkaba Nine**.
 
 - **Your own timings.** Loading and unloading have separate speeds, from 0.1 to 2 seconds per round.
 - **Quicker big magazines.** Above 30 rounds, each round takes a little less time. At 100 rounds it takes half as long by default, and you can change that.
+- **Faster when empty, slower when full (optional).** The first rounds go in quickly and the last ones take longer, as if the spring were pushing back. It's off by default.
 - **One mark per round.** A 30-round magazine shows 30 marks and a 100-round drum shows 100. They fill or empty in step with the real count.
 - **Time left** is shown in the middle. You can switch it to the round count, both or nothing.
 - **Sound in step.** The game's own loading sound plays with every round, so it follows your timings.
@@ -36,8 +37,8 @@ By **Merkaba Nine**.
 
 1. Close the game.
 2. Download the zip for your SPT version from [Releases](../../releases):
-   - SPT 5.0: `RapidReload-1.0.0-SPT5.0.zip`
-   - SPT 4.1: `RapidReload-1.0.0-SPT4.1.zip`
+   - SPT 5.0: `RapidReload-1.1.0-SPT5.0.zip`
+   - SPT 4.1: `RapidReload-1.1.0-SPT4.1.zip`
 3. Extract it into your SPT folder (the one with `BepInEx` in it).
 4. Check that you now have `BepInEx/plugins/RapidReload/RapidReload.dll`.
 
@@ -52,7 +53,10 @@ Press **F7** while your mouse cursor is showing (main menu, stash or inventory).
 | Load one round | 0.85 s | 0.10 to 2.00 s |
 | Unload one round | 0.50 s | 0.10 to 2.00 s |
 | Speed-up per round at 100 rounds | 50% | 0 to 80% |
+| Faster when empty, slower when full | Off | Off to 50% |
 | Size on the magazine | 100% | 60 to 150% |
+
+At 30%, the first round into an empty magazine is 30% quicker and the last round into a full one is 30% slower, in even steps between. Filling a whole magazine still takes the same time, but topping up a nearly full one takes longer. It affects loading only, not unloading.
 
 You can also choose the style and the text in the middle, go back to the game's own circle while keeping your timings, and reset everything to defaults. The F7 key can be changed in `BepInEx/config/com.merkabanine.rapidreload.cfg`.
 

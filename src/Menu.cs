@@ -122,6 +122,7 @@ namespace RapidReload
             AddSlider(root, ref y, "Load one round", 0.1f, 2, 0.05f, Plugin.LoadSeconds, v => v.ToString("0.00") + " s");
             AddSlider(root, ref y, "Unload one round", 0.1f, 2, 0.05f, Plugin.UnloadSeconds, v => v.ToString("0.00") + " s");
             AddSlider(root, ref y, "Speed-up per round at 100 rounds", 0, 80, 5, Plugin.SpeedUp, v => v.ToString("0") + "%");
+            AddSlider(root, ref y, "Faster when empty, slower when full", 0, 50, 5, Plugin.Tilt, v => v < 0.5f ? "off" : v.ToString("0") + "%");
             AddSlider(root, ref y, "Size on the magazine", 60, 150, 5, Plugin.DrumSize, v => v.ToString("0") + "%");
             AddCheck(root, -88, -134, 200, "Use these timings", Plugin.Enabled);
             AddCheck(root, 122, -134, 190, "Show on magazine", Plugin.ShowDrum);
@@ -176,12 +177,12 @@ namespace RapidReload
             s.Knob = s.KnobImage.rectTransform;
             s.Hit = Ui.Node(root, x, y - 6, w + 20, 52);
             Sliders.Add(s);
-            y -= 84;
+            y -= 70;
         }
 
         private static void Reset()
         {
-            foreach (var e in new[] { Plugin.LoadSeconds, Plugin.UnloadSeconds, Plugin.SpeedUp, Plugin.DrumSize })
+            foreach (var e in new[] { Plugin.LoadSeconds, Plugin.UnloadSeconds, Plugin.SpeedUp, Plugin.Tilt, Plugin.DrumSize })
                 e.Value = (float)e.DefaultValue;
             Plugin.Enabled.Value = true; Plugin.ShowDrum.Value = true; Plugin.CentreText.Value = (int)Plugin.CentreText.DefaultValue; Plugin.Style.Value = (int)Plugin.Style.DefaultValue;
         }
@@ -262,28 +263,28 @@ namespace RapidReload
                 }
             }
 
-            float per = Plugin.PerRound(_size, _unload);
+            var pace = Plugin.Pace(_size, _unload);
             if (_t >= _size) { if ((_hold += dt) > 1.4f) _t = _hold = 0f; }
-            else _t = Mathf.Min(_size, _t + dt / per);
-            Show(_big, _size, _t, per);
-            SetText(_bigInfo, _size + "-round magazine, " + (_size * per).ToString("0.0") + " s in total");
+            else _t = Mathf.Min(_size, _t + dt / pace.Round((int)_t));
+            Show(_big, _t, pace);
+            SetText(_bigInfo, _size + "-round magazine, " + pace.Between(0, _size).ToString("0.0") + " s in total");
 
             bool all = true;
             foreach (var x in Tiles)
             {
-                float p = Plugin.PerRound(x.Size, _unload);
-                x.T = Mathf.Min(x.Size, x.T + dt / p);
+                var p = Plugin.Pace(x.Size, _unload);
+                x.T = Mathf.Min(x.Size, x.T + dt / p.Round((int)x.T));
                 all &= x.T >= x.Size;
-                Show(x.Drum, x.Size, x.T, p);
-                SetText(x.Info, p.ToString("0.00") + " s each, " + (x.Size * p).ToString("0.0") + " s");
+                Show(x.Drum, x.T, p);
+                SetText(x.Info, p.Round(0).ToString("0.00") + (p.Tilt != 0f ? " to " + p.Round(x.Size - 1).ToString("0.00") + " s, " : " s each, ") + p.Between(0, x.Size).ToString("0.0") + " s");
             }
             if (all && (_rest += dt) > 2.5f) { _rest = 0f; foreach (var x in Tiles) x.T = 0f; }
         }
 
-        private static void Show(Drum d, int n, float t, float per)
+        private static void Show(Drum d, float t, Core.Pace pace)
         {
-            int done = Mathf.Min(n, Mathf.FloorToInt(t + 0.0001f));
-            d.Draw(n, _unload ? n - done : done, t - done, _unload, done < n, (n - t) * per, Plugin.CentreText.Value);
+            int n = pace.Capacity, done = Mathf.Min(n, Mathf.FloorToInt(t + 0.0001f));
+            d.Draw(n, _unload ? n - done : done, t - done, _unload, done < n, pace.Between(done, n) - (t - done) * pace.Round(done), Plugin.CentreText.Value);
         }
 
         private static bool Over(RectTransform rt) => RectTransformUtility.RectangleContainsScreenPoint(rt, _mouse, null);

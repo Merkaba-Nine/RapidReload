@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
@@ -24,24 +25,33 @@ namespace RapidReload
         internal Action<float> SetSpeed;
         internal bool Unload;
         internal int Capacity, Start, Target, Count;
-        internal float PerRound, LastTick, StartedAt, EndedAt = -1f;
+        internal Core.Pace Pace;
+        internal float LastTick, StartedAt, EndedAt = -1f;
         private bool _byClock;
         private float _slowest;
+        private int _paced = -1;   // the count whose round, or the one after it, already has its own delay set
         /// <summary>Extra wait before the first round, while another mod's hands draw the magazine.</summary>
         internal float Lead;
 
         internal bool Active => EndedAt < 0f && (Unload ? Count > Target : Count < Target);
+        /// <summary>Seconds for the round being moved now.</summary>
+        internal float PerRound => Pace.Round(Count);
         private float LeadNow => Count == Start ? Lead : 0f;   // only the first round waits
         internal float Fraction => Active ? Mathf.Clamp01((Time.realtimeSinceStartup - LastTick - LeadNow) / PerRound) : 0f;
-        internal float SecondsLeft => Active ? Mathf.Max(0f, (Math.Abs(Target - Count) - Fraction) * PerRound
+        internal float SecondsLeft => Active ? Mathf.Max(0f, Pace.Between(Count, Target) - Fraction * PerRound
             + Mathf.Max(0f, LeadNow - (Time.realtimeSinceStartup - LastTick))) : 0f;
 
         internal void Poll()
         {
             if (EndedAt >= 0f) return;
-            float per = Plugin.PerRound(Capacity, Unload);
-            if (per != PerRound && !_byClock) { _slowest = Math.Max(_slowest, PerRound); PerRound = per; SetSpeed(per); }   // menu changed while loading
             _slowest = Math.Max(_slowest, PerRound);
+            var pace = Plugin.Pace(Capacity, Unload);
+            if (!pace.Same(Pace) && !_byClock)   // menu changed while loading
+            {
+                Pace = pace; _paced = -1; SetSpeed(PerRound);
+                if (pace.Tilt != 0f) RoundWait.Prepare();
+                _slowest = Math.Max(_slowest, PerRound);
+            }
             float time = Time.realtimeSinceStartup;
             bool over = Task != null && Task.IsCompleted;
             int now = Mag.Count;
@@ -49,16 +59,29 @@ namespace RapidReload
             {
                 // The magazine's own count is not moving, so follow the clock until loading ends.
                 if (!_byClock) { _byClock = true; Plugin.L.LogWarning("Magazine count did not change after one round. Drum is following the clock."); }
-                int n = Math.Min((int)(Math.Max(0f, time - StartedAt - Lead) / PerRound), Math.Abs(Target - Start) - 1);
-                now = Start + (Unload ? -n : n);
-                if (now != Count) { Count = now; LastTick = StartedAt + (n > 0 ? Lead + n * PerRound : 0f); }
+                int n = 0, way = Unload ? -1 : 1, last = Math.Abs(Target - Start) - 1;
+                float began = StartedAt, next;
+                while (n < last && time >= (next = began + Pace.Round(Start + way * n) + (n == 0 ? Lead : 0f))) { began = next; n++; }
+                now = Start + way * n;
+                if (now != Count) { Count = now; LastTick = began; }
             }
             else if (now != Count) { Count = now; LastTick = time; }
+            // In case RoundWait did not see this round begin, set the next round's delay while this one is running.
+            if (Pace.Tilt != 0f && _paced != Count && Fraction >= 0.5f) { _paced = Count; SetSpeed(Pace.Round(Count + 1)); }
             if (over)
             {
                 EndedAt = time;
                 Plugin.L.LogInfo($"{(Unload ? "Unloaded" : "Loaded")} {Math.Abs(Count - Start)} of {Math.Abs(Target - Start)}, now {Count}/{Capacity}");
             }
+        }
+
+        /// <summary>The game is about to wait for the next round, so give that round its own delay.</summary>
+        internal void RoundBegins()
+        {
+            if (Pace.Tilt == 0f || EndedAt >= 0f) return;
+            int have = _byClock ? Count : Mag.Count;
+            _paced = have;
+            SetSpeed(Pace.Round(have));
         }
 
         internal static bool IsMine(InventoryController c)
@@ -75,15 +98,62 @@ namespace RapidReload
         internal static void Begin(Magazine mag, int rounds, bool unload, Action<float> setSpeed)
         {
             int cap = Math.Max(1, mag.MaxCount), have = mag.Count;
-            float per = Plugin.PerRound(cap, unload);
+            var pace = Plugin.Pace(cap, unload);
+            if (pace.Tilt != 0f) RoundWait.Prepare();
+            int target = unload ? Math.Max(0, have - rounds) : Math.Min(cap, have + rounds);
+            float per = pace.Round(have);
             Current = new Session
             {
-                SetSpeed = setSpeed, Mag = mag, Unload = unload, Capacity = cap, Start = have, Count = have, PerRound = per,
-                Target = unload ? Math.Max(0, have - rounds) : Math.Min(cap, have + rounds),
+                SetSpeed = setSpeed, Mag = mag, Unload = unload, Capacity = cap, Start = have, Count = have, Pace = pace, Target = target,
                 LastTick = Time.realtimeSinceStartup, StartedAt = Time.realtimeSinceStartup
             };
-            Plugin.L.LogInfo($"{(unload ? "Unloading" : "Loading")} {rounds} rounds, {have}/{cap}, {per:0.000}s each");
+            Plugin.L.LogInfo($"{(unload ? "Unloading" : "Loading")} {rounds} rounds, {have}/{cap}, {per:0.000}s each{(pace.Tilt != 0f ? $", rising to {pace.Round(target - 1):0.000}s" : "")}");
             setSpeed(per);
+        }
+    }
+
+    /// <summary>
+    /// The game's wait before each round. Hooked only once "faster when empty" is in use, to give each round its own delay.
+    /// </summary>
+    internal static class RoundWait
+    {
+        private static bool _looked;
+
+        internal static void Prepare()
+        {
+            if (_looked) return;
+            _looked = true;
+            try
+            {
+                var wait = Find();
+                if (wait == null) { Plugin.L.LogWarning("The wait before each round was not found. Each round's delay is set during the round before it."); return; }
+                new Harmony("com.merkabanine.rapidreload.pace").Patch(wait,
+                    prefix: new HarmonyMethod(typeof(RoundWait), nameof(Prefix)) { priority = Priority.First });   // before other mods read the delay
+            }
+            catch (Exception e) { Plugin.L.LogWarning("Each round's delay is set during the round before it: " + e.Message); }
+        }
+
+        internal static MethodInfo Find()
+        {
+#if SPT41
+            return AccessTools.Method(typeof(LoadProcess), "method_5");
+#else
+            // The name can differ between game builds, so go by shape: no parameters, returns a plain Task.
+            foreach (var m in typeof(LoadProcess).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                if (m.ReturnType == typeof(Il2CppSystem.Threading.Tasks.Task) && m.GetParameters().Length == 0) return m;
+            return null;
+#endif
+        }
+
+        private static void Prefix(LoadProcess __instance)
+        {
+            try
+            {
+                var s = Session.Current;
+                if (s == null || s.Unload || s.Mag != __instance._magazine) return;
+                s.RoundBegins();
+            }
+            catch (Exception e) { Plugin.L.LogError("Round delay: " + e); }
         }
     }
 
