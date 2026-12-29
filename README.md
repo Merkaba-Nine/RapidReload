@@ -74,7 +74,7 @@ You can also choose the style and the text in the middle, go back to the game's 
 ## Good to know
 
 - **Get the right zip.** The SPT 5.0 and 4.1 downloads are separate, and one does not work in place of the other.
-- **Skills and magazine speeds.** While the mod's timings are on, they replace the game's own, including the Mag Drills bonus and each magazine's speed modifier. Turn off "Use these timings" to get those back. That also brings back the game's own loading circle.
+- **Skills and magazine speeds.** While the mod's timings are on, they replace the game's own, including the Mag Drills bonus and each magazine's speed modifier. Turn off "Use custom timings" to get those back. That also brings back the game's own loading circle.
 - **Only your own magazines** are affected, not the bots'.
 - **Gun reloads are unchanged.** This is about putting rounds into magazines and taking them out.
 - **Closing your inventory** stops loading, as in the normal game.
