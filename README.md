@@ -47,6 +47,16 @@ Press **F7** while your mouse cursor is showing (main menu, stash or inventory).
 
 ![The F7 settings menu](images/menu.gif)
 
+**Presets** at the top set every timing in one click. They leave the look as it is.
+
+| Preset | Load | Unload | By magazine size |
+| --- | --- | --- | --- |
+| Standard (default) | 0.85 s | 0.50 s | 45, 60 and 100 rounds are 10%, 20% and 50% faster |
+| Realistic | 1.00 s | 0.60 s | All sizes are 30% slower once 60% full |
+| Fast | 0.40 s | 0.25 s | As Standard |
+
+Rest the mouse on any setting to see what it does.
+
 Pick a magazine size along the top. The large preview runs at its speed, a bar and a sentence spell out how long each round takes, and a blue mark shows where the change starts.
 
 | Setting | Applies to | Default | Range |

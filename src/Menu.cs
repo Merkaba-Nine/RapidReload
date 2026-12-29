@@ -20,20 +20,22 @@ namespace RapidReload
 
         private static readonly string[] StyleNames = { "SQUARE DRUM", "MAGAZINE BLOCKS", "BULLET DRUM", "SQUARE RING" };
 
+        private static readonly string[] StyleHints = { "A turning ring of squares, one per round.", "Rows of ten squares.", "A turning ring of tiny cartridges.", "A still ring of squares that fills clockwise." };
+
         private static readonly string[] TextNames = { "NONE", "ROUNDS", "ROUNDS AND TIME", "TIME LEFT" };
 
         private sealed class Slider
         {
             internal RectTransform Hit, Fill, Knob; internal Image KnobImage; internal TextMeshProUGUI Name, Value;
             internal Func<float> Get; internal Action<float> Set; internal Func<float, string> Show; internal Func<string> Title;
-            internal Func<bool> Live;
+            internal Func<bool> Live; internal string Hint;
             internal float Min, Max, Step, Left, Y, Width;
         }
         private enum Kind { Push, Check, Cell }
         private sealed class Button
         {
             internal Kind Kind; internal RectTransform Hit; internal Image Fill, Line, Tick; internal TextMeshProUGUI Label;
-            internal Action Click; internal Func<bool> On, Live; internal Func<string> Text;
+            internal Action Click; internal Func<bool> On, Live; internal Func<string> Text; internal string Hint;
         }
         private sealed class Tile { internal Drum Drum; internal int Size; internal float T; internal TextMeshProUGUI Total, Info; }
 
@@ -44,6 +46,10 @@ namespace RapidReload
         private static CanvasGroup _timing, _one, _starts;
         private static Image _plain, _changed;
         private static TextMeshProUGUI _heading, _say, _plainText, _changedText;
+        private static RectTransform _tip;
+        private static TextMeshProUGUI _tipText;
+        private static object _over;
+        private static float _overFor;
         private static Drum _big;
         private static TextMeshProUGUI _bigInfo;
         private static Slider _drag;
@@ -60,6 +66,8 @@ namespace RapidReload
         {
             if (_drag != null) EndDrag();
             _open = _moving = false;
+            _over = null;
+            if (_tip != null) _tip.gameObject.SetActive(false);
             if (_canvas != null) _canvas.gameObject.SetActive(false);
         }
 
@@ -134,6 +142,13 @@ namespace RapidReload
 
             // Magazine sizes: each tab runs at its own speed and picks the settings below
             Heading(root, "Magazine size", 55, 190, 1190);
+            Words(root, "Presets", 16, Ui.Faint, 770, 190, 80);
+            for (int i = 0; i < Core.Presets.Length; i++)
+            {
+                var preset = Core.Presets[i];
+                AddButton(root, 912 + i * 134, 190, 130, 36, () => preset.Name, () => Apply(preset), () => Is(preset), 15);
+                Hint(preset.Hint);
+            }
             for (int i = 0; i < Core.Sizes.Length; i++)
             {
                 float x = 152.5f + i * 199f; int n = Core.Sizes[i];
@@ -144,6 +159,7 @@ namespace RapidReload
                 var info = Ui.Label(root, "", 15, Ui.Faint, TextAlignmentOptions.Center, X(x), Y(371), 191, 22);
                 Tiles.Add(new Tile { Size = n, Drum = drum, Total = total, Info = info });
                 Buttons.Add(new Button { Kind = Kind.Cell, Hit = cell.rectTransform, Fill = cell, Line = Outline(cell), Click = () => { _size = n; _t = _hold = 0; }, On = () => _size == n });
+                Hint("Set the speed for " + n + "-round magazines and sizes close to it.");
             }
 
             // Left: the large preview
@@ -151,17 +167,22 @@ namespace RapidReload
             _big = new Drum(root, X(255), Y(664), 340);
             _bigInfo = Ui.Label(root, "", 19, Ui.Text, TextAlignmentOptions.Center, X(255), Y(869), 390, 30);
             AddButton(root, 162, 918, 180, 44, () => "LOAD", () => { _unload = false; Restart(); }, () => !_unload);
+            Hint("Preview loading.");
             AddButton(root, 347, 918, 180, 44, () => "UNLOAD", () => { _unload = true; Restart(); }, () => _unload);
+            Hint("Preview unloading.");
 
             // Right: timing for every magazine
             Func<bool> custom = () => Plugin.Enabled.Value;
             Heading(root, "Timing, all magazines", 483, 424, 762);
             AddCheck(root, 1053, 424, 192, "Use custom timings", Plugin.Enabled);
+            Hint("Off: the game's own loading speeds and loading circle are used.");
             _timing = Layer(root);
             AddSlider(_timing.transform, 483, 498, 277, 811, 78, Titled("Load one round", Plugin.LoadSeconds, Seconds), 0.1f, 2, 0.05f,
                 () => Plugin.LoadSeconds.Value, v => Plugin.LoadSeconds.Value = v, Seconds, custom);
+            HintSlider("Seconds to put one round into a magazine. Lower is faster.");
             AddSlider(_timing.transform, 878, 498, 277, 1206, 78, Titled("Unload one round", Plugin.UnloadSeconds, Seconds), 0.1f, 2, 0.05f,
                 () => Plugin.UnloadSeconds.Value, v => Plugin.UnloadSeconds.Value = v, Seconds, custom);
+            HintSlider("Seconds to take one round out. Lower is faster.");
 
             // The picked size
             _one = Layer(root);
@@ -171,10 +192,12 @@ namespace RapidReload
             AddSlider(one, 483, 613, 626, 1187, 116,
                 () => "Speed change per round <color=#7E8079>(default " + Percent((float)Plugin.Change[Pick].DefaultValue) + ")</color>", -50, 80, 5,
                 () => Plugin.Change[Pick].Value, v => Plugin.Change[Pick].Value = v, Percent, custom);
+            HintSlider("How much faster or slower rounds go, for this magazine size only.");
             _starts = Layer(one);
             AddSlider(_starts.transform, 483, 668, 626, 1187, 116, () => "Starts when the mag is <color=#7E8079>(default empty)</color>", 0, 95, 5,
                 () => Plugin.StartsAt[Pick].Value, v => Plugin.StartsAt[Pick].Value = v, v => v < 0.5f ? "empty" : v.ToString("0") + "% full",
                 () => custom() && Plugin.Change[Pick].Value != 0f);
+            HintSlider("How full the magazine is when the speed change begins. Empty means every round.");
             _plain = Ui.Picture(one, null, Ui.Empty, 0, Y(709), 1, 34);
             _changed = Ui.Picture(one, null, Ui.Ice, 0, Y(709), 1, 34);
             _plainText = Ui.Label(one, "", 16, Ui.White, TextAlignmentOptions.Center, 0, Y(709), 200, 34);
@@ -182,6 +205,7 @@ namespace RapidReload
             _say = Ui.Label(one, "", 18, Ui.Text, TextAlignmentOptions.Left, X(864), Y(743), 762, 28);
             Words(one, "Other sizes use the nearest one, so a 50 uses the 45 settings.", 16, Ui.Faint, 483, 788, 560);
             AddButton(one, 1149, 787, 192, 44, () => "APPLY TO ALL SIZES", ApplyToAll, null, 17, custom);
+            Hint("Copy the two settings above to all six magazine sizes.");
 
             // Look
             Heading(root, "Look", 483, 839, 762);
@@ -189,16 +213,34 @@ namespace RapidReload
             {
                 int style = i;
                 AddButton(root, 577 + i * 191.33f, 891, 188, 44, () => StyleNames[style], () => Plugin.Style.Value = style, () => Plugin.Style.Value == style, 16);
+                Hint(StyleHints[i]);
             }
             AddSlider(root, 483, 960, 626, 1187, 116, Titled("Size on the magazine", Plugin.DrumSize, Size), 60, 150, 5,
                 () => Plugin.DrumSize.Value, v => Plugin.DrumSize.Value = v, Size, null);
+            HintSlider("How big the display is on the magazine in your inventory.");
             AddCheck(root, 483, 998, 190, "Show on magazine", Plugin.ShowDrum);
+            Hint("Off: the game's own loading circle is shown. Your timings still apply.");
             AddButton(root, 1128, 998, 234, 40, () => "CENTRE TEXT: " + TextNames[Plugin.CentreText.Value],
                 () => Plugin.CentreText.Value = (Plugin.CentreText.Value + 1) % 4, null, 16);
+            Hint("What the middle of the display shows. Click to change.");
 
             AddButton(root, 527, 1060, 240, 44, () => "RESET TO DEFAULTS", Reset);
+            Hint("Put every setting, the look included, back to how the mod starts.");
             AddButton(root, 773, 1060, 240, 44, () => "CLOSE", Hide);
+
+            // The hover hint, drawn after the window so that it sits on top
+            var tip = Ui.Frame(_canvas, Ui.Black, 0, 0, TipW, TipH);
+            _tip = tip.transform.parent.GetComponent<RectTransform>();
+            _tipText = Ui.Label(tip.transform, "", 16, Ui.Text, TextAlignmentOptions.Center, 0, 0, TipW - 20, TipH - 8);
+            _tipText.enableWordWrapping = true;
+            _tip.gameObject.SetActive(false);
         }
+
+        private const float TipW = 340, TipH = 56;
+
+        // These give the control added last its hint.
+        private static void Hint(string text) => Buttons[Buttons.Count - 1].Hint = text;
+        private static void HintSlider(string text) => Sliders[Sliders.Count - 1].Hint = text;
 
         private static string Seconds(float v) => v.ToString("0.00") + " s";
         private static string Size(float v) => v.ToString("0") + "%";
@@ -242,6 +284,24 @@ namespace RapidReload
             s.Knob = s.KnobImage.rectTransform;
             s.Hit = Ui.Node(root, X(left + w / 2), Y(y), w + 20, 34);
             Sliders.Add(s);
+        }
+
+        private static void Apply(Core.Preset p)
+        {
+            Plugin.LoadSeconds.Value = p.Load; Plugin.UnloadSeconds.Value = p.Unload;
+            for (int i = 0; i < Core.Sizes.Length; i++) { Plugin.Change[i].Value = p.Change[i]; Plugin.StartsAt[i].Value = p.Starts[i]; }
+            Plugin.Enabled.Value = true;
+            Restart();
+        }
+
+        // Whether the timings in use are exactly this preset's, so its button can stay lit.
+        private static bool Is(Core.Preset p)
+        {
+            bool Near(float a, float b) => Mathf.Abs(a - b) < 0.001f;
+            if (!Plugin.Enabled.Value || !Near(Plugin.LoadSeconds.Value, p.Load) || !Near(Plugin.UnloadSeconds.Value, p.Unload)) return false;
+            for (int i = 0; i < Core.Sizes.Length; i++)
+                if (!Near(Plugin.Change[i].Value, p.Change[i]) || p.Change[i] != 0f && !Near(Plugin.StartsAt[i].Value, p.Starts[i])) return false;
+            return true;
         }
 
         private static void ApplyToAll()
@@ -342,6 +402,7 @@ namespace RapidReload
                 }
             }
             Explain(pace);
+            Tooltip(dt);
 
             if (_t >= _size) { if ((_hold += dt) > 1.4f) _t = _hold = 0f; }
             else _t = Step(pace, _t, dt);
@@ -362,6 +423,32 @@ namespace RapidReload
                 SetText(x.Info, Percent(p.Change) + (p.Change != 0f && p.Kick > 0 ? " from " + Plugin.StartsAt[i].Value.ToString("0") + "%" : ""));
             }
             if (all && (_rest += dt) > 2.5f) { _rest = 0f; foreach (var x in Tiles) x.T = 0f; }
+        }
+
+        // Shows a control's hint once the mouse has rested on it.
+        private static void Tooltip(float dt)
+        {
+            object over = null;
+            string hint = null;
+            if (_drag == null && !_moving && !Input.GetMouseButton(0))
+            {
+                foreach (var s in Sliders) if (s.Hint != null && Over(s.Hit)) { over = s; hint = s.Hint; }
+                foreach (var b in Buttons) if (b.Hint != null && Over(b.Hit)) { over = b; hint = b.Hint; }
+            }
+            if (over != _over) { _over = over; _overFor = 0f; }
+            else _overFor += dt;
+            bool show = hint != null && _overFor > 0.35f &&
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(_canvas, _mouse, null, out var at);
+            if (_tip.gameObject.activeSelf != show) _tip.gameObject.SetActive(show);
+            if (!show) return;
+            SetText(_tipText, hint);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(_canvas, _mouse, null, out at);
+            // Below and right of the pointer, flipped where that would leave the screen
+            var screen = _canvas.rect;
+            float x = at.x + 16f + TipW / 2f, y = at.y - 24f - TipH / 2f;
+            if (x + TipW / 2f > screen.width / 2f) x = at.x - 16f - TipW / 2f;
+            if (y - TipH / 2f < -screen.height / 2f) y = at.y + 16f + TipH / 2f;
+            _tip.anchoredPosition = new Vector2(x, y);
         }
 
         // The bar and the sentence that spell out what the picked size does.
