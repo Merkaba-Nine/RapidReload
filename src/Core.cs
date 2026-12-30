@@ -55,9 +55,8 @@ namespace RapidReload
             /// <summary>Seconds to get from one count to another, up or down.</summary>
             public float Between(int from, int to)
             {
-                float sum = 0f;
-                for (int i = Math.Min(from, to); i < Math.Max(from, to); i++) sum += Round(i);
-                return sum;
+                int low = Math.Min(from, to), high = Math.Max(from, to), changed = Math.Max(0, high - Math.Max(low, Kick));
+                return (high - low - changed) * Seconds + changed * Round(Kick);
             }
 
             public bool Same(Pace other) => Capacity == other.Capacity && Seconds == other.Seconds && Change == other.Change && Kick == other.Kick;

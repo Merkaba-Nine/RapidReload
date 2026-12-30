@@ -106,6 +106,14 @@ namespace RapidReload
             t.enableWordWrapping = false; t.overflowMode = TextOverflowModes.Overflow; t.text = s;
             return t;
         }
+
+        /// <summary>A label that shrinks when its words would not fit its box.</summary>
+        internal static TextMeshProUGUI Fitted(Transform parent, string s, float size, Color c, TextAlignmentOptions align, float x, float y, float w, float h)
+        {
+            var t = Label(parent, s, size, c, align, x, y, w, h);
+            t.fontSizeMin = 9f; t.fontSizeMax = size; t.enableAutoSizing = true;
+            return t;
+        }
     }
 
     /// <summary>The cartridge drum: one bullet for every round the magazine holds.</summary>
@@ -122,7 +130,10 @@ namespace RapidReload
         private int _shown, _style;
         private int _painted, _laidOut, _textShown;
         private float _pixel;
-        private string _topText, _bottomText;
+        // What is on screen now, so that a frame only touches what changed
+        private int _seated = -1, _moving = -1, _countShown = -1, _tenths = -1;
+        private bool _stop, _unload;
+        private float _turned;
         private Color _ink;
 
         internal Drum(Transform parent, float x, float y, float size)
@@ -153,6 +164,7 @@ namespace RapidReload
             float step = 360f / capacity, sy = Mathf.Clamp(30f / capacity + 0.2f, 0.56f, 1f), r = 70f + (1f - sy) * 20f;
             float sx = Mathf.Min(1f, step * Mathf.Deg2Rad * r * 0.8f / 9f);
             int style = Plugin.Style.Value;
+            bool still = style == 1 || style == 3, fresh = false;
             const float squareR = 86f;
             float sqW = Mathf.Min(12f, step * Mathf.Deg2Rad * squareR * 0.72f), sqH = Mathf.Max(sqW, 10f);
             while (_slots.Count < capacity)
@@ -180,7 +192,7 @@ namespace RapidReload
             float words = text == 0 ? 0f : text == 2 ? 66f : 42f, tall = rows * pitchY + words, blockY = -tall / 2f;
             if (_laidOut != capacity || _textShown != text || _pixel != pixel)
             {
-                _laidOut = capacity; _textShown = text; _pixel = pixel;
+                _laidOut = capacity; _textShown = text; _pixel = pixel; fresh = true;
                 float mid = style == 1 ? (tall - words) / 2f : 0f;
                 _top.fontSize = (text == 2 ? 32f : style == 2 ? 34f : 40f) * _u;
                 _bottom.fontSize = 29f * _u;
@@ -189,30 +201,48 @@ namespace RapidReload
                 Ui.Place(_plate.rectTransform, 0, 0, (pitchX * 10f + 8f) * _u, (tall + 10f) * _u);
             }
 
-            _ink = stop ? Color.red : Ui.White;
-            for (int i = 0; i < capacity; i++)
+            // The ring and the blocks switch the moment the round goes in or out, together with the game's sound.
+            int seated = still ? count : p.Seated, moving = still ? -1 : p.Moving;
+            if (fresh || seated != _seated || moving != _moving || stop != _stop || unload != _unload)
             {
-                float v = i < p.Seated ? 1f : i == p.Moving ? p.Amount : 0f, angle = (i - p.Turn) * step;
-                if (style == 0) { Square(i, v, angle, squareR, sqW, sqH); continue; }
-                // The ring and the blocks switch the moment the round goes in or out, together with the game's sound.
-                if (style == 3) { Square(i, i < count ? 1f : 0f, i * step, squareR, sqW, sqH); continue; }
-                if (style == 1) { Block(i, i < count, pitchX, pitchY, gap, blockY); continue; }
-                bool full = v > 0f;
-                _slots[i].enabled = v < 1f;
-                _bullets[i].enabled = full;
-                if (v < 1f) Put(_slots[i].rectTransform, angle, r - 6.5f * sy, 8 * sx, 9 * sy);
-                if (!full) continue;
-                Put(_bullets[i].rectTransform, angle, r + 0.5f * sy + (1f - v) * 11f, 9 * sx, 27 * sy);
-                _bullets[i].color = stop ? Color.red : new Color(1, 1, 1, Mathf.Min(1f, v * 2.5f));
+                _seated = seated; _moving = moving; _stop = stop; _unload = unload;
+                _ink = stop ? Color.red : Ui.White;
+                for (int i = 0; i < capacity; i++) Slot(i, i < seated ? 1f : 0f);
+                var c = style != 2 || stop ? _ink : unload ? Ui.Ice : Ui.Bone;
+                _pointer.color = c; _top.color = c; _bottom.color = style != 2 ? Ui.Grey : c;
+            }
+            if (moving >= 0 && moving < capacity) Slot(moving, p.Amount);
+
+            void Slot(int i, float v)
+            {
+                if (style == 1) Block(i, v > 0f, pitchX, pitchY, gap, blockY);
+                else if (style != 2) Square(i, v, i * step, squareR, sqW, sqH);
+                else
+                {
+                    _slots[i].enabled = v < 1f;
+                    _bullets[i].enabled = v > 0f;
+                    if (v < 1f) Put(_slots[i].rectTransform, i * step, r - 6.5f * sy, 8 * sx, 9 * sy);
+                    if (v <= 0f) return;
+                    Put(_bullets[i].rectTransform, i * step, r + 0.5f * sy + (1f - v) * 11f, 9 * sx, 27 * sy);
+                    _bullets[i].color = stop ? Color.red : new Color(1, 1, 1, Mathf.Min(1f, v * 2.5f));
+                }
             }
 
-            Mark(mark, capacity, step, style == 3 ? 0f : p.Turn, style == 1, pitchX, pitchY, blockY);
+            // The drums turn as a whole
+            float turn = still ? 0f : p.Turn;
+            if (_turned != turn * step)
+            {
+                _turned = turn * step;
+                _slotLayer.localEulerAngles = _bulletLayer.localEulerAngles = new Vector3(0, 0, _turned);
+            }
+            Mark(mark, capacity, step, turn, style == 1, pitchX, pitchY, blockY);
 
-            var c = style != 2 || stop ? _ink : unload ? Ui.Ice : Ui.Bone;
-            _pointer.color = c; _top.color = c; _bottom.color = style != 2 ? Ui.Grey : c;
-            string time = secondsLeft.ToString("0.0") + "s";
-            Set(_top, ref _topText, text == 3 ? time : text > 0 ? count + "/" + capacity : "");
-            Set(_bottom, ref _bottomText, text == 2 ? time : "");
+            int tenths = (int)(secondsLeft * 10f + 0.5f);
+            if (!fresh && tenths == _tenths && count == _countShown) return;
+            _tenths = tenths; _countShown = count;
+            string time = (tenths / 10f).ToString("0.0") + "s";
+            _top.text = text == 3 ? time : text > 0 ? count + "/" + capacity : "";
+            _bottom.text = text == 2 ? time : "";
         }
 
         // A blue line where the speed changes: just before round "at", turning with the drum.
@@ -256,12 +286,6 @@ namespace RapidReload
             var c = _ink;
             c.a = Mathf.Min(1f, v * 2.5f);
             _bullets[i].color = c;
-        }
-
-        private static void Set(TextMeshProUGUI t, ref string old, string now)
-        {
-            if (old == now) return;
-            old = now; t.text = now;
         }
 
         private void Put(RectTransform rt, float angle, float radius, float w, float h)

@@ -43,7 +43,7 @@ namespace RapidReload
         private static readonly List<Slider> Sliders = new List<Slider>();
         private static readonly List<Button> Buttons = new List<Button>();
         private static readonly List<Tile> Tiles = new List<Tile>();
-        private static CanvasGroup _timing, _one, _starts;
+        private static CanvasGroup _timing, _one, _changeLayer;
         private static Slider _amount;
         private static Image _plain, _changed;
         private static TextMeshProUGUI _heading, _say, _plainText, _changedText;
@@ -59,7 +59,7 @@ namespace RapidReload
         private static Vector2 _grab, _mouse;
         private static bool _open, _unload;
         private static int _size = 30;
-        private static float _t, _hold, _rest;
+        private static float _t, _hold, _rest, _wordsIn;
 
         private static int Pick => Core.SizeIndex(_size);
 
@@ -97,14 +97,14 @@ namespace RapidReload
 
         private static void Restart()
         {
-            _t = _hold = _rest = 0f;
+            _t = _hold = _rest = _wordsIn = 0f;
             foreach (var x in Tiles) x.T = 0f;
         }
 
         // ---- layout ----
 
         private static TextMeshProUGUI Words(Transform root, string text, float size, Color c, float left, float y, float w) =>
-            Ui.Label(root, text, size, c, TextAlignmentOptions.Left, X(left + w / 2), Y(y), w, size + 10);
+            Ui.Fitted(root, text, size, c, TextAlignmentOptions.Left, X(left + w / 2), Y(y), w, size + 10);
 
         private static void Heading(Transform root, string text, float left, float y, float w)
         {
@@ -155,9 +155,9 @@ namespace RapidReload
                 float x = 152.5f + i * 199f; int n = Core.Sizes[i];
                 var cell = Ui.Frame(root, Ui.Cell, X(x), Y(305), 195, 161);
                 Words(root, n.ToString(), 26, Ui.White, x - 87, 245, 80);
-                var total = Ui.Label(root, "", 16, Ui.Text, TextAlignmentOptions.Right, X(x + 37), Y(245), 100, 24);
+                var total = Ui.Fitted(root, "", 16, Ui.Text, TextAlignmentOptions.Right, X(x + 37), Y(245), 100, 24);
                 var drum = new Drum(root, X(x), Y(307), 100);
-                var info = Ui.Label(root, "", 15, Ui.Faint, TextAlignmentOptions.Center, X(x), Y(371), 191, 22);
+                var info = Ui.Fitted(root, "", 14, Ui.Faint, TextAlignmentOptions.Center, X(x), Y(371), 185, 22);
                 Tiles.Add(new Tile { Size = n, Drum = drum, Total = total, Info = info });
                 Buttons.Add(new Button { Kind = Kind.Cell, Hit = cell.rectTransform, Fill = cell, Line = Outline(cell), Click = () => { _size = n; _t = _hold = 0; }, On = () => _size == n });
                 Hint("Set the speed for " + n + "-round magazines and sizes close to it.");
@@ -165,8 +165,9 @@ namespace RapidReload
 
             // Left: the large preview
             Ui.Frame(root, Ui.Cell, X(255), Y(745), 400, 681);
+            Words(root, "Preview", 16, Ui.Faint, 71, 430, 200);
             _big = new Drum(root, X(255), Y(694), 340);
-            _bigInfo = Ui.Label(root, "", 19, Ui.Text, TextAlignmentOptions.Center, X(255), Y(924), 390, 30);
+            _bigInfo = Ui.Fitted(root, "", 19, Ui.Text, TextAlignmentOptions.Center, X(255), Y(924), 390, 30);
             AddButton(root, 162, 980, 180, 44, () => "LOAD", () => { _unload = false; Restart(); }, () => !_unload);
             Hint("Preview loading.");
             AddButton(root, 347, 980, 180, 44, () => "UNLOAD", () => { _unload = true; Restart(); }, () => _unload);
@@ -175,7 +176,7 @@ namespace RapidReload
             // Right: timing for every magazine
             Func<bool> custom = () => Plugin.Enabled.Value;
             Heading(root, "Time for one round, all magazines", 483, 424, 762);
-            AddCheck(root, 1053, 424, 192, "Use custom timings", Plugin.Enabled);
+            AddCheck(root, 1029, 424, 216, "Use custom timings", Plugin.Enabled);
             Hint("Off: the game's own loading speeds and loading circle are used.");
             _timing = Layer(root);
             AddSlider(_timing.transform, 483, 498, 277, 811, 78, Titled("Loading", Plugin.LoadSeconds, Seconds), 0.1f, 2, 0.05f,
@@ -206,21 +207,21 @@ namespace RapidReload
                 AddButton(one, 608 + i * 256, 636, 250, 38, () => name, () => Choose(sign), () => Math.Sign(Changing.Value) == sign, 16, custom);
                 Hint(pickHints[i]);
             }
-            AddSlider(one, 483, 700, 626, 1187, 116, () => Changing.Value < 0f ? "How much slower" : "How much faster", 5, 80, 5,
+            _changeLayer = Layer(one);
+            AddSlider(_changeLayer.transform, 483, 700, 626, 1187, 116, () => Changing.Value < 0f ? "How much slower" : "How much faster", 5, 80, 5,
                 () => Mathf.Abs(Changing.Value), v => Changing.Value = Changing.Value < 0f ? -v : v, v => v < 0.5f ? "off" : v.ToString("0") + "%",
                 () => custom() && Changing.Value != 0f);
             _amount = Sliders[Sliders.Count - 1];
             HintSlider("How big the change is. 40% faster means those rounds take 40% less time.");
-            _starts = Layer(one);
-            AddSlider(_starts.transform, 483, 751, 626, 1187, 116, () => _unload ? "Stops when the mag is down to" : "Starts when the mag is", 0, 95, 5,
+            AddSlider(_changeLayer.transform, 483, 751, 626, 1187, 116, () => _unload ? "Stops when the mag is down to" : "Starts when the mag is", 0, 95, 5,
                 () => Starting.Value, v => Starting.Value = v, v => v < 0.5f ? "empty" : v.ToString("0") + "% full",
                 () => custom() && Changing.Value != 0f);
             HintSlider("Only rounds above this fill level change. Empty means all of them.");
             _plain = Ui.Picture(one, null, Ui.Empty, 0, Y(BarY), 1, 32);
             _changed = Ui.Picture(one, null, Ui.Ice, 0, Y(BarY), 1, 32);
-            _plainText = Ui.Label(one, "", 16, Ui.White, TextAlignmentOptions.Center, 0, Y(BarY), 200, 32);
-            _changedText = Ui.Label(one, "", 16, Ui.Black, TextAlignmentOptions.Center, 0, Y(BarY), 200, 32);
-            _say = Ui.Label(one, "", 17, Ui.Text, TextAlignmentOptions.Left, X(864), Y(820), 762, 28);
+            _plainText = Ui.Fitted(one, "", 16, Ui.White, TextAlignmentOptions.Center, 0, Y(BarY), 200, 32);
+            _changedText = Ui.Fitted(one, "", 16, Ui.Black, TextAlignmentOptions.Center, 0, Y(BarY), 200, 32);
+            _say = Ui.Fitted(one, "", 17, Ui.Text, TextAlignmentOptions.Left, X(864), Y(820), 762, 28);
             Words(one, "Pick a size at the top. Other sizes use the nearest.", 16, Ui.Faint, 483, 857, 520);
             AddButton(one, 1124, 857, 242, 40, () => "USE ON ALL SIZES", ApplyToAll, null, 17, custom);
             Hint("Copy what is set here, for loading or unloading, to all six magazine sizes.");
@@ -236,9 +237,9 @@ namespace RapidReload
             AddSlider(root, 483, 1026, 626, 1187, 116, Titled("Size on the magazine", Plugin.DrumSize, Size), 60, 150, 5,
                 () => Plugin.DrumSize.Value, v => Plugin.DrumSize.Value = v, Size, null);
             HintSlider("How big the display is on the magazine in your inventory.");
-            AddCheck(root, 483, 1064, 190, "Show on magazine", Plugin.ShowDrum);
+            AddCheck(root, 483, 1064, 216, "Show on magazine", Plugin.ShowDrum);
             Hint("Off: the game's own loading circle is shown. Your timings still apply.");
-            AddButton(root, 1128, 1064, 234, 40, () => "CENTRE TEXT: " + TextNames[Plugin.CentreText.Value],
+            AddButton(root, 1100, 1064, 290, 40, () => "CENTRE TEXT: " + TextNames[Plugin.CentreText.Value],
                 () => Plugin.CentreText.Value = (Plugin.CentreText.Value + 1) % 4, null, 16);
             Hint("What the middle of the display shows. Click to change.");
 
@@ -249,7 +250,7 @@ namespace RapidReload
             // The hover hint, drawn after the window so that it sits on top
             var tip = Ui.Frame(_canvas, Ui.Black, 0, 0, TipW, TipH);
             _tip = tip.transform.parent.GetComponent<RectTransform>();
-            _tipText = Ui.Label(tip.transform, "", 16, Ui.Text, TextAlignmentOptions.Center, 0, 0, TipW - 20, TipH - 8);
+            _tipText = Ui.Fitted(tip.transform, "", 16, Ui.Text, TextAlignmentOptions.Center, 0, 0, TipW - 20, TipH - 8);
             _tipText.enableWordWrapping = true;
             _tip.gameObject.SetActive(false);
         }
@@ -285,7 +286,7 @@ namespace RapidReload
 
         private static Func<string> Titled(string name, ConfigEntry<float> e, Func<float, string> show)
         {
-            string title = name + " <color=#7E8079>(" + show((float)e.DefaultValue) + ")</color>";
+            string title = name + " <color=#7E8079>(default " + show((float)e.DefaultValue) + ")</color>";
             return () => title;
         }
 
@@ -295,7 +296,7 @@ namespace RapidReload
         {
             var fill = Ui.Frame(root, Ui.Header, X(cx), Y(cy), w, h);
             Buttons.Add(new Button { Kind = Kind.Push, Hit = fill.rectTransform, Fill = fill, Line = Outline(fill), Click = click, On = on, Text = text, Live = live,
-                Label = Ui.Label(root, text(), size, Ui.Text, TextAlignmentOptions.Center, X(cx), Y(cy), w, h) });
+                Label = Ui.Fitted(root, text(), size, Ui.Text, TextAlignmentOptions.Center, X(cx), Y(cy), w, h) });
         }
 
         private static void AddCheck(Transform root, float left, float cy, float w, string name, ConfigEntry<bool> e)
@@ -313,7 +314,7 @@ namespace RapidReload
             var s = new Slider { Min = min, Max = max, Step = step, Left = X(left), Y = Y(y), Width = w, Get = get, Set = set, Show = show, Title = title, Live = live };
             s.Name = Words(root, title(), 18, Ui.Text, left, y - 28, w);
             Ui.Frame(root, Ui.Black, X(boxX), Y(y - 12), boxW, 36);
-            s.Value = Ui.Label(root, "", 18, Ui.Text, TextAlignmentOptions.Center, X(boxX), Y(y - 12), boxW, 36);
+            s.Value = Ui.Fitted(root, "", 18, Ui.Text, TextAlignmentOptions.Center, X(boxX), Y(y - 12), boxW, 36);
             Ui.Picture(root, null, Ui.Line, X(left + w / 2), Y(y), w, 4);
             s.Fill = Ui.Picture(root, null, Ui.Text, X(left), Y(y), 0, 4).rectTransform;
             s.Fill.pivot = new Vector2(0, 0.5f);
@@ -379,7 +380,7 @@ namespace RapidReload
                     }
                 if (_drag == null)
                     foreach (var b in Buttons)
-                        if ((b.Live == null || b.Live()) && RectTransformUtility.RectangleContainsScreenPoint(b.Hit, at, null)) { b.Click(); return; }
+                        if ((b.Live == null || b.Live()) && RectTransformUtility.RectangleContainsScreenPoint(b.Hit, at, null)) { b.Click(); _wordsIn = 0f; return; }
                 if (_drag == null && RectTransformUtility.RectangleContainsScreenPoint(_titleBar, at, null) &&
                     RectTransformUtility.ScreenPointToLocalPointInRectangle(_canvas, at, null, out var from))
                 {
@@ -399,7 +400,7 @@ namespace RapidReload
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_drag.Hit, at, null, out var p)) return;
             float v = Mathf.Lerp(_drag.Min, _drag.Max, p.x / _drag.Width + 0.5f);   // Hit is centred on the track
             v = Mathf.Clamp(_drag.Min + Mathf.Round((v - _drag.Min) / _drag.Step) * _drag.Step, _drag.Min, _drag.Max);
-            if (Mathf.Abs(v - _drag.Get()) > 0.0001f) _drag.Set(v);
+            if (Mathf.Abs(v - _drag.Get()) > 0.0001f) { _drag.Set(v); _wordsIn = 0f; }
         }
 
         private static void EndDrag()
@@ -416,7 +417,10 @@ namespace RapidReload
             bool custom = Plugin.Enabled.Value;
             var pace = Plugin.Pace(_size, _unload);
             _timing.alpha = _one.alpha = custom ? 1f : 0.38f;
-            _starts.alpha = pace.Change != 0f ? 1f : 0.38f;
+            _changeLayer.alpha = pace.Change != 0f ? 1f : 0.38f;
+            // Words are only rebuilt after a click or a drag, and now and then in case the settings file changed
+            bool words = (_wordsIn -= dt) <= 0f;
+            if (words) _wordsIn = 0.5f;
             _amount.Max = Changing.Value < 0f ? 50f : 80f;
 
             foreach (var s in Sliders)
@@ -426,6 +430,7 @@ namespace RapidReload
                 s.Knob.anchoredPosition = new Vector2(s.Left + x, s.Y);
                 bool live = s.Live == null || s.Live();
                 s.KnobImage.color = _drag == s || _drag == null && live && Over(s.Hit) ? Ui.White : Ui.Text;
+                if (!words) continue;
                 SetText(s.Name, s.Title());
                 SetText(s.Value, s.Show(v));
             }
@@ -441,17 +446,17 @@ namespace RapidReload
                     default:
                         b.Fill.color = on ? Ui.Text : over ? Ui.Hover : Ui.Header;
                         b.Label.color = on ? Ui.Black : Ui.Text;
-                        SetText(b.Label, b.Text());
+                        if (words) SetText(b.Label, b.Text());
                         break;
                 }
             }
-            Explain(pace);
+            if (words) Explain(pace);
             Tooltip(dt);
 
             if (_t >= _size) { if ((_hold += dt) > 1.4f) _t = _hold = 0f; }
             else _t = Step(pace, _t, dt);
             Show(_big, _t, pace);
-            SetText(_bigInfo, _size + "-round magazine, " + pace.Between(0, _size).ToString("0.0") + " s in total");
+            if (words) SetText(_bigInfo, _size + "-round magazine, " + pace.Between(0, _size).ToString("0.0") + " s in total");
 
             bool all = true;
             float across = Mathf.Min(1.15f, Plugin.DrumSize.Value / 100f);
@@ -463,8 +468,9 @@ namespace RapidReload
                 all &= x.T >= x.Size;
                 x.Drum.Root.localScale = new Vector3(across, across, 1f);
                 Show(x.Drum, x.T, p);
+                if (!words) continue;
                 SetText(x.Total, p.Between(0, x.Size).ToString("0.0") + " s");
-                SetText(x.Info, Percent(p.Change) + (p.Change != 0f && p.Kick > 0 ? (_unload ? " down to " : " from ") + Plugin.StartsAt[Plugin.Mode(_unload)][i].Value.ToString("0") + "%" : ""));
+                SetText(x.Info, Percent(p.Change) + (p.Change != 0f && p.Kick > 0 ? (_unload ? " until " : " from ") + Plugin.StartsAt[Plugin.Mode(_unload)][i].Value.ToString("0") + "% full" : ""));
             }
             if (all && (_rest += dt) > 2.5f) { _rest = 0f; foreach (var x in Tiles) x.T = 0f; }
         }
