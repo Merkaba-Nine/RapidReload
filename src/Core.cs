@@ -5,26 +5,24 @@ namespace RapidReload
     /// <summary>Timing, drum motion and artwork. No game or Unity types, so it can be tested on its own.</summary>
     public static class Core
     {
-        /// <summary>The magazine sizes that have their own speed settings, and what each starts with.</summary>
+        /// <summary>The magazine sizes that have their own speed-up and slow-down settings.</summary>
         public static readonly int[] Sizes = { 10, 20, 30, 45, 60, 100 };
-        public static readonly float[] DefaultChange = { 0f, 0f, 0f, 10f, 20f, 50f };
 
         /// <summary>One click sets every timing. The first is what the mod starts with; none touch the look.</summary>
         public sealed class Preset
         {
             public readonly string Name, Hint;
             public readonly float Load, Unload;
-            public readonly float[] Change, Starts;
-            public Preset(string name, string hint, float load, float unload, float[] change, float[] starts)
-            { Name = name; Hint = hint; Load = load; Unload = unload; Change = change; Starts = starts; }
+            public readonly float LoadChange, LoadStarts;   // the same for every size; unloading never changes speed
+            public Preset(string name, string hint, float load, float unload, float loadChange = 0f, float loadStarts = 0f)
+            { Name = name; Hint = hint; Load = load; Unload = unload; LoadChange = loadChange; LoadStarts = loadStarts; }
         }
 
         public static readonly Preset[] Presets =
         {
-            new Preset("STANDARD", "The timings the mod starts with.", 0.85f, 0.5f, DefaultChange, new float[6]),
-            new Preset("REALISTIC", "Slower, and each round takes longer again once a magazine is 60% full.", 1f, 0.6f,
-                new[] { -30f, -30f, -30f, -30f, -30f, -30f }, new[] { 60f, 60f, 60f, 60f, 60f, 60f }),
-            new Preset("FAST", "About twice as quick as Standard.", 0.4f, 0.25f, DefaultChange, new float[6]),
+            new Preset("STANDARD", "The timings the mod starts with. Every round takes the same time.", 0.85f, 0.5f),
+            new Preset("REALISTIC", "Slower, and loading slows down again once a magazine is 60% full.", 1f, 0.6f, -30f, 60f),
+            new Preset("FAST", "About twice as quick as Standard. Every round takes the same time.", 0.4f, 0.25f),
         };
 
         /// <summary>Which of Sizes a magazine uses: the nearest, and the smaller one when it is halfway.</summary>

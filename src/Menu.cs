@@ -13,8 +13,8 @@ namespace RapidReload
     /// </summary>
     internal static class Menu
     {
-        // Positions are pixels on the design this was laid out from: the window spans x 31..1271 and y 122..1102.
-        private const float W = 1240, H = 980;
+        // Positions are pixels on the design this was laid out from: the window spans x 31..1271 and y 122..1168.
+        private const float W = 1240, H = 1046;
         private static float X(float x) => x - 31 - W / 2;
         private static float Y(float y) => H / 2 - (y - 122);
 
@@ -44,6 +44,7 @@ namespace RapidReload
         private static readonly List<Button> Buttons = new List<Button>();
         private static readonly List<Tile> Tiles = new List<Tile>();
         private static CanvasGroup _timing, _one, _starts;
+        private static Slider _amount;
         private static Image _plain, _changed;
         private static TextMeshProUGUI _heading, _say, _plainText, _changedText;
         private static RectTransform _tip;
@@ -163,70 +164,87 @@ namespace RapidReload
             }
 
             // Left: the large preview
-            Ui.Frame(root, Ui.Cell, X(255), Y(712), 400, 615);
-            _big = new Drum(root, X(255), Y(664), 340);
-            _bigInfo = Ui.Label(root, "", 19, Ui.Text, TextAlignmentOptions.Center, X(255), Y(869), 390, 30);
-            AddButton(root, 162, 918, 180, 44, () => "LOAD", () => { _unload = false; Restart(); }, () => !_unload);
+            Ui.Frame(root, Ui.Cell, X(255), Y(745), 400, 681);
+            _big = new Drum(root, X(255), Y(694), 340);
+            _bigInfo = Ui.Label(root, "", 19, Ui.Text, TextAlignmentOptions.Center, X(255), Y(924), 390, 30);
+            AddButton(root, 162, 980, 180, 44, () => "LOAD", () => { _unload = false; Restart(); }, () => !_unload);
             Hint("Preview loading.");
-            AddButton(root, 347, 918, 180, 44, () => "UNLOAD", () => { _unload = true; Restart(); }, () => _unload);
+            AddButton(root, 347, 980, 180, 44, () => "UNLOAD", () => { _unload = true; Restart(); }, () => _unload);
             Hint("Preview unloading.");
 
             // Right: timing for every magazine
             Func<bool> custom = () => Plugin.Enabled.Value;
-            Heading(root, "Timing, all magazines", 483, 424, 762);
+            Heading(root, "Time for one round, all magazines", 483, 424, 762);
             AddCheck(root, 1053, 424, 192, "Use custom timings", Plugin.Enabled);
             Hint("Off: the game's own loading speeds and loading circle are used.");
             _timing = Layer(root);
-            AddSlider(_timing.transform, 483, 498, 277, 811, 78, Titled("Load one round", Plugin.LoadSeconds, Seconds), 0.1f, 2, 0.05f,
+            AddSlider(_timing.transform, 483, 498, 277, 811, 78, Titled("Loading", Plugin.LoadSeconds, Seconds), 0.1f, 2, 0.05f,
                 () => Plugin.LoadSeconds.Value, v => Plugin.LoadSeconds.Value = v, Seconds, custom);
             HintSlider("Seconds to put one round into a magazine. Lower is faster.");
-            AddSlider(_timing.transform, 878, 498, 277, 1206, 78, Titled("Unload one round", Plugin.UnloadSeconds, Seconds), 0.1f, 2, 0.05f,
+            AddSlider(_timing.transform, 878, 498, 277, 1206, 78, Titled("Unloading", Plugin.UnloadSeconds, Seconds), 0.1f, 2, 0.05f,
                 () => Plugin.UnloadSeconds.Value, v => Plugin.UnloadSeconds.Value = v, Seconds, custom);
             HintSlider("Seconds to take one round out. Lower is faster.");
 
-            // The picked size
+            // Speed up or slow down: loading and unloading each have their own, per magazine size
             _one = Layer(root);
             var one = _one.transform;
             _heading = Words(one, "", 19, Ui.White, 483, 543, 762);
             Rule(one, 483, 567, 762);
-            AddSlider(one, 483, 613, 626, 1187, 116,
-                () => "Speed change per round <color=#7E8079>(default " + Percent((float)Plugin.Change[Pick].DefaultValue) + ")</color>", -50, 80, 5,
-                () => Plugin.Change[Pick].Value, v => Plugin.Change[Pick].Value = v, Percent, custom);
-            HintSlider("How much faster or slower rounds go, for this magazine size only.");
+            for (int m = 0; m < 2; m++)
+            {
+                bool unload = m == 1;
+                AddButton(one, 672.5f + m * 383, 592, 379, 38, () => (unload ? "WHEN UNLOADING: " : "WHEN LOADING: ") + State(unload),
+                    () => { _unload = unload; Restart(); }, () => _unload == unload, 17);
+                Hint((unload ? "Unloading" : "Loading") + " has its own speed-up or slow-down. Click to see and change it.");
+            }
+            string[] picks = { "NO CHANGE", "SPEED UP", "SLOW DOWN" };
+            int[] signs = { 0, 1, -1 };
+            string[] pickHints = { "Every round takes the time set above.", "Rounds get quicker.", "Rounds get slower." };
+            for (int i = 0; i < 3; i++)
+            {
+                int sign = signs[i]; string name = picks[i];
+                AddButton(one, 608 + i * 256, 636, 250, 38, () => name, () => Choose(sign), () => Math.Sign(Changing.Value) == sign, 16, custom);
+                Hint(pickHints[i]);
+            }
+            AddSlider(one, 483, 700, 626, 1187, 116, () => Changing.Value < 0f ? "How much slower" : "How much faster", 5, 80, 5,
+                () => Mathf.Abs(Changing.Value), v => Changing.Value = Changing.Value < 0f ? -v : v, v => v < 0.5f ? "off" : v.ToString("0") + "%",
+                () => custom() && Changing.Value != 0f);
+            _amount = Sliders[Sliders.Count - 1];
+            HintSlider("How big the change is. 40% faster means those rounds take 40% less time.");
             _starts = Layer(one);
-            AddSlider(_starts.transform, 483, 668, 626, 1187, 116, () => "Starts when the mag is <color=#7E8079>(default empty)</color>", 0, 95, 5,
-                () => Plugin.StartsAt[Pick].Value, v => Plugin.StartsAt[Pick].Value = v, v => v < 0.5f ? "empty" : v.ToString("0") + "% full",
-                () => custom() && Plugin.Change[Pick].Value != 0f);
-            HintSlider("How full the magazine is when the speed change begins. Empty means every round.");
-            _plain = Ui.Picture(one, null, Ui.Empty, 0, Y(709), 1, 34);
-            _changed = Ui.Picture(one, null, Ui.Ice, 0, Y(709), 1, 34);
-            _plainText = Ui.Label(one, "", 16, Ui.White, TextAlignmentOptions.Center, 0, Y(709), 200, 34);
-            _changedText = Ui.Label(one, "", 16, Ui.Black, TextAlignmentOptions.Center, 0, Y(709), 200, 34);
-            _say = Ui.Label(one, "", 18, Ui.Text, TextAlignmentOptions.Left, X(864), Y(743), 762, 28);
-            Words(one, "Other sizes use the nearest one, so a 50 uses the 45 settings.", 16, Ui.Faint, 483, 788, 560);
-            AddButton(one, 1149, 787, 192, 44, () => "APPLY TO ALL SIZES", ApplyToAll, null, 17, custom);
-            Hint("Copy the two settings above to all six magazine sizes.");
+            AddSlider(_starts.transform, 483, 751, 626, 1187, 116, () => _unload ? "Stops when the mag is down to" : "Starts when the mag is", 0, 95, 5,
+                () => Starting.Value, v => Starting.Value = v, v => v < 0.5f ? "empty" : v.ToString("0") + "% full",
+                () => custom() && Changing.Value != 0f);
+            HintSlider("Only rounds above this fill level change. Empty means all of them.");
+            _plain = Ui.Picture(one, null, Ui.Empty, 0, Y(BarY), 1, 32);
+            _changed = Ui.Picture(one, null, Ui.Ice, 0, Y(BarY), 1, 32);
+            _plainText = Ui.Label(one, "", 16, Ui.White, TextAlignmentOptions.Center, 0, Y(BarY), 200, 32);
+            _changedText = Ui.Label(one, "", 16, Ui.Black, TextAlignmentOptions.Center, 0, Y(BarY), 200, 32);
+            _say = Ui.Label(one, "", 17, Ui.Text, TextAlignmentOptions.Left, X(864), Y(820), 762, 28);
+            Words(one, "Pick a size at the top. Other sizes use the nearest.", 16, Ui.Faint, 483, 857, 520);
+            AddButton(one, 1124, 857, 242, 40, () => "USE ON ALL SIZES", ApplyToAll, null, 17, custom);
+            Hint("Copy what is set here, for loading or unloading, to all six magazine sizes.");
 
             // Look
-            Heading(root, "Look", 483, 839, 762);
+            Heading(root, "Look", 483, 905, 762);
             for (int i = 0; i < StyleNames.Length; i++)
             {
                 int style = i;
-                AddButton(root, 577 + i * 191.33f, 891, 188, 44, () => StyleNames[style], () => Plugin.Style.Value = style, () => Plugin.Style.Value == style, 16);
+                AddButton(root, 577 + i * 191.33f, 957, 188, 44, () => StyleNames[style], () => Plugin.Style.Value = style, () => Plugin.Style.Value == style, 16);
                 Hint(StyleHints[i]);
             }
-            AddSlider(root, 483, 960, 626, 1187, 116, Titled("Size on the magazine", Plugin.DrumSize, Size), 60, 150, 5,
+            AddSlider(root, 483, 1026, 626, 1187, 116, Titled("Size on the magazine", Plugin.DrumSize, Size), 60, 150, 5,
                 () => Plugin.DrumSize.Value, v => Plugin.DrumSize.Value = v, Size, null);
             HintSlider("How big the display is on the magazine in your inventory.");
-            AddCheck(root, 483, 998, 190, "Show on magazine", Plugin.ShowDrum);
+            AddCheck(root, 483, 1064, 190, "Show on magazine", Plugin.ShowDrum);
             Hint("Off: the game's own loading circle is shown. Your timings still apply.");
-            AddButton(root, 1128, 998, 234, 40, () => "CENTRE TEXT: " + TextNames[Plugin.CentreText.Value],
+            AddButton(root, 1128, 1064, 234, 40, () => "CENTRE TEXT: " + TextNames[Plugin.CentreText.Value],
                 () => Plugin.CentreText.Value = (Plugin.CentreText.Value + 1) % 4, null, 16);
             Hint("What the middle of the display shows. Click to change.");
 
-            AddButton(root, 527, 1060, 240, 44, () => "RESET TO DEFAULTS", Reset);
+            AddButton(root, 527, 1126, 240, 44, () => "RESET TO DEFAULTS", Reset);
             Hint("Put every setting, the look included, back to how the mod starts.");
-            AddButton(root, 773, 1060, 240, 44, () => "CLOSE", Hide);
+            AddButton(root, 773, 1126, 240, 44, () => "CLOSE", Hide);
 
             // The hover hint, drawn after the window so that it sits on top
             var tip = Ui.Frame(_canvas, Ui.Black, 0, 0, TipW, TipH);
@@ -237,6 +255,25 @@ namespace RapidReload
         }
 
         private const float TipW = 340, TipH = 56;
+        private const float BarY = 791;
+
+        // The settings shown now: the picked size, loading or unloading.
+        private static ConfigEntry<float> Changing => Plugin.Change[Plugin.Mode(_unload)][Pick];
+        private static ConfigEntry<float> Starting => Plugin.StartsAt[Plugin.Mode(_unload)][Pick];
+
+        private static string State(bool unload)
+        {
+            float v = Plugin.Change[Plugin.Mode(unload)][Pick].Value;
+            return v > 0.5f ? "FASTER" : v < -0.5f ? "SLOWER" : "NO CHANGE";
+        }
+
+        // Speed up or slow down keeps the amount already set, or starts at 20%.
+        private static void Choose(int sign)
+        {
+            float amount = Mathf.Abs(Changing.Value);
+            if (amount < 0.5f) amount = 20f;
+            Changing.Value = sign * Mathf.Min(amount, sign < 0 ? 50f : 80f);
+        }
 
         // These give the control added last its hint.
         private static void Hint(string text) => Buttons[Buttons.Count - 1].Hint = text;
@@ -289,7 +326,11 @@ namespace RapidReload
         private static void Apply(Core.Preset p)
         {
             Plugin.LoadSeconds.Value = p.Load; Plugin.UnloadSeconds.Value = p.Unload;
-            for (int i = 0; i < Core.Sizes.Length; i++) { Plugin.Change[i].Value = p.Change[i]; Plugin.StartsAt[i].Value = p.Starts[i]; }
+            for (int i = 0; i < Core.Sizes.Length; i++)
+            {
+                Plugin.Change[0][i].Value = p.LoadChange; Plugin.StartsAt[0][i].Value = p.LoadStarts;
+                Plugin.Change[1][i].Value = 0f; Plugin.StartsAt[1][i].Value = 0f;
+            }
             Plugin.Enabled.Value = true;
             Restart();
         }
@@ -300,21 +341,23 @@ namespace RapidReload
             bool Near(float a, float b) => Mathf.Abs(a - b) < 0.001f;
             if (!Plugin.Enabled.Value || !Near(Plugin.LoadSeconds.Value, p.Load) || !Near(Plugin.UnloadSeconds.Value, p.Unload)) return false;
             for (int i = 0; i < Core.Sizes.Length; i++)
-                if (!Near(Plugin.Change[i].Value, p.Change[i]) || p.Change[i] != 0f && !Near(Plugin.StartsAt[i].Value, p.Starts[i])) return false;
+                if (!Near(Plugin.Change[0][i].Value, p.LoadChange) || !Near(Plugin.Change[1][i].Value, 0f)
+                    || p.LoadChange != 0f && !Near(Plugin.StartsAt[0][i].Value, p.LoadStarts)) return false;
             return true;
         }
 
         private static void ApplyToAll()
         {
-            float change = Plugin.Change[Pick].Value, starts = Plugin.StartsAt[Pick].Value;
-            for (int i = 0; i < Core.Sizes.Length; i++) { Plugin.Change[i].Value = change; Plugin.StartsAt[i].Value = starts; }
+            int m = Plugin.Mode(_unload);
+            float change = Changing.Value, starts = Starting.Value;
+            for (int i = 0; i < Core.Sizes.Length; i++) { Plugin.Change[m][i].Value = change; Plugin.StartsAt[m][i].Value = starts; }
         }
 
         private static void Reset()
         {
             foreach (var e in new[] { Plugin.LoadSeconds, Plugin.UnloadSeconds, Plugin.DrumSize }) e.Value = (float)e.DefaultValue;
-            foreach (var e in Plugin.Change) e.Value = (float)e.DefaultValue;
-            foreach (var e in Plugin.StartsAt) e.Value = (float)e.DefaultValue;
+            foreach (var mode in Plugin.Change) foreach (var e in mode) e.Value = (float)e.DefaultValue;
+            foreach (var mode in Plugin.StartsAt) foreach (var e in mode) e.Value = (float)e.DefaultValue;
             Plugin.Enabled.Value = true; Plugin.ShowDrum.Value = true; Plugin.CentreText.Value = (int)Plugin.CentreText.DefaultValue; Plugin.Style.Value = (int)Plugin.Style.DefaultValue;
             Restart();
         }
@@ -374,6 +417,7 @@ namespace RapidReload
             var pace = Plugin.Pace(_size, _unload);
             _timing.alpha = _one.alpha = custom ? 1f : 0.38f;
             _starts.alpha = pace.Change != 0f ? 1f : 0.38f;
+            _amount.Max = Changing.Value < 0f ? 50f : 80f;
 
             foreach (var s in Sliders)
             {
@@ -420,7 +464,7 @@ namespace RapidReload
                 x.Drum.Root.localScale = new Vector3(across, across, 1f);
                 Show(x.Drum, x.T, p);
                 SetText(x.Total, p.Between(0, x.Size).ToString("0.0") + " s");
-                SetText(x.Info, Percent(p.Change) + (p.Change != 0f && p.Kick > 0 ? " from " + Plugin.StartsAt[i].Value.ToString("0") + "%" : ""));
+                SetText(x.Info, Percent(p.Change) + (p.Change != 0f && p.Kick > 0 ? (_unload ? " down to " : " from ") + Plugin.StartsAt[Plugin.Mode(_unload)][i].Value.ToString("0") + "%" : ""));
             }
             if (all && (_rest += dt) > 2.5f) { _rest = 0f; foreach (var x in Tiles) x.T = 0f; }
         }
@@ -451,20 +495,22 @@ namespace RapidReload
             _tip.anchoredPosition = new Vector2(x, y);
         }
 
-        // The bar and the sentence that spell out what the picked size does.
+        // The bar and the sentence that spell out what the picked size does, in the order it happens.
         private static void Explain(Core.Pace p)
         {
-            int n = _size, k = p.Change == 0f ? n : p.Kick;
+            int n = _size, k = p.Change == 0f ? n : p.Kick;       // rounds 1..k of the magazine are unchanged
             float plain = p.Seconds, other = p.Round(n - 1);
-            SetText(_heading, "Only " + n + "-round magazines");
-            float first = 762f * k / n, rest = 762f - first;
-            Segment(_plain, _plainText, 483, first - (k > 0 && k < n ? 2f : 0f), 762f, Seconds(plain) + " each");
-            Segment(_changed, _changedText, 483 + first, rest, 762f, Seconds(other) + " each");
+            SetText(_heading, "Speed up or slow down, " + n + "-round magazines <color=#7E8079>(optional)</color>");
+            int first = _unload ? n - k : k;                      // loading starts unchanged, unloading starts changed
+            float a = 762f * first / n, b = 762f - a, gap = first > 0 && first < n ? 2f : 0f;
+            if (_unload) { Segment(_changed, _changedText, 483, a - gap, 762f, Seconds(other) + " each"); Segment(_plain, _plainText, 483 + a, b, 762f, Seconds(plain) + " each"); }
+            else { Segment(_plain, _plainText, 483, a - gap, 762f, Seconds(plain) + " each"); Segment(_changed, _changedText, 483 + a, b, 762f, Seconds(other) + " each"); }
 
             string word = _unload ? "Unloading" : "Loading", fast = "<color=#93CFE0>" + Seconds(other) + "</color>";
             SetText(_say, p.Change == 0f ? word + ": every round takes " + Seconds(plain) + "."
                 : k == 0 ? word + ": every round takes " + fast + " instead of " + Seconds(plain) + "."
-                : word + ": rounds 1 to " + k + " take " + Seconds(plain) + ", rounds " + (k + 1) + " to " + n + " take " + fast + ".");
+                : _unload ? "Unloading a full mag: the first " + (n - k) + " rounds take " + fast + ", the last " + k + " take " + Seconds(plain) + "."
+                : "Loading an empty mag: the first " + k + " rounds take " + Seconds(plain) + ", the other " + (n - k) + " take " + fast + ".");
         }
 
         private static void Segment(Image box, TextMeshProUGUI label, float left, float w, float whole, string text)
@@ -473,8 +519,8 @@ namespace RapidReload
             box.enabled = shown;
             label.enabled = shown && w > whole * 0.18f;
             if (!shown) return;
-            Ui.Place(box.rectTransform, X(left + w / 2f), Y(709), w, 34);
-            label.rectTransform.anchoredPosition = new Vector2(X(left + w / 2f), Y(709));
+            Ui.Place(box.rectTransform, X(left + w / 2f), Y(BarY), w, 32);
+            label.rectTransform.anchoredPosition = new Vector2(X(left + w / 2f), Y(BarY));
             SetText(label, text);
         }
 

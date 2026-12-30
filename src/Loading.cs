@@ -109,7 +109,7 @@ namespace RapidReload
                 SetSpeed = setSpeed, Mag = mag, Unload = unload, Capacity = cap, Start = have, Count = have, Pace = pace, Target = target,
                 LastTick = Time.realtimeSinceStartup, StartedAt = Time.realtimeSinceStartup
             };
-            Plugin.L.LogInfo($"{(unload ? "Unloading" : "Loading")} {rounds} rounds, {have}/{cap}, {per:0.000}s each{(pace.Change != 0f ? $", {pace.Change:0}% quicker from round {pace.Kick + 1}" : "")}");
+            Plugin.L.LogInfo($"{(unload ? "Unloading" : "Loading")} {rounds} rounds, {have}/{cap}, {per:0.000}s each{(pace.Change != 0f ? $", {pace.Change:0}% quicker above {pace.Kick} rounds" : "")}");
             setSpeed(per);
         }
     }

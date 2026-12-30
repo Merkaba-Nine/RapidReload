@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace RapidReload
 {
-    [BepInPlugin("com.merkabanine.rapidreload", "MerkabaNine-RapidReload", "1.1.0")]
+    [BepInPlugin("com.merkabanine.rapidreload", "MerkabaNine-RapidReload", "1.2.0")]
 #if SPT41
     public class Plugin : BaseUnityPlugin
 #else
@@ -22,7 +22,10 @@ namespace RapidReload
         internal static ConfigFile File;
         internal static ConfigEntry<bool> Enabled, ShowDrum;
         internal static ConfigEntry<float> LoadSeconds, UnloadSeconds, DrumSize;
-        internal static readonly ConfigEntry<float>[] Change = new ConfigEntry<float>[Core.Sizes.Length], StartsAt = new ConfigEntry<float>[Core.Sizes.Length];
+        // Speed up or slow down, by magazine size. The first index is Mode(unload): 0 loading, 1 unloading.
+        internal static readonly ConfigEntry<float>[][] Change = PerSize(), StartsAt = PerSize();
+        internal static int Mode(bool unload) => unload ? 1 : 0;
+        private static ConfigEntry<float>[][] PerSize() => new[] { new ConfigEntry<float>[Core.Sizes.Length], new ConfigEntry<float>[Core.Sizes.Length] };
         internal static ConfigEntry<int> CentreText, Style;
         internal static ConfigEntry<KeyCode> MenuKey;
 
@@ -40,11 +43,15 @@ namespace RapidReload
             MenuKey = Config.Bind("General", "MenuKey", KeyCode.F7, "Opens the settings menu while the mouse cursor is showing.");
             LoadSeconds = Float("Timing", "LoadSeconds", 0.85f, 0.1f, 2f, "Seconds to load one round.");
             UnloadSeconds = Float("Timing", "UnloadSeconds", 0.5f, 0.1f, 2f, "Seconds to unload one round.");
-            for (int i = 0; i < Core.Sizes.Length; i++)
+            for (int m = 0; m < 2; m++)
             {
-                int n = Core.Sizes[i];
-                Change[i] = Float("Sizes", "Change" + n, Core.DefaultChange[i], -50f, 80f, $"{n}-round magazines: percent less time per round. Negative makes rounds slower. Other sizes use the nearest.");
-                StartsAt[i] = Float("Sizes", "StartsAt" + n, 0f, 0f, 95f, $"{n}-round magazines: how full the magazine is, in percent, when that change starts.");
+                string section = m == 0 ? "Loading" : "Unloading";
+                for (int i = 0; i < Core.Sizes.Length; i++)
+                {
+                    int n = Core.Sizes[i];
+                    Change[m][i] = Float(section, "SpeedChange" + n, 0f, -50f, 80f, $"{section}, {n}-round magazines: percent less time per round. 0 is no change, negative is slower. Other sizes use the nearest.");
+                    StartsAt[m][i] = Float(section, "StartsAt" + n, 0f, 0f, 95f, $"{section}, {n}-round magazines: the change covers the rounds above this fill level, in percent.");
+                }
             }
             ShowDrum = Config.Bind("Drum", "ShowDrum", true, "Show the chosen style on the magazine in place of the game's own loading circle.");
             Style = Config.Bind("Drum", "DrumStyle", 0, new ConfigDescription("0 = square drum, 1 = magazine blocks, 2 = bullet drum, 3 = square ring.", new AcceptableValueRange<int>(0, 3)));
@@ -52,6 +59,7 @@ namespace RapidReload
             CentreText = Config.Bind("Drum", "Text", 3, new ConfigDescription("0 = none, 1 = rounds, 2 = rounds and seconds left, 3 = seconds left.", new AcceptableValueRange<int>(0, 3)));
 
             KeepOldSpeedUp();
+            KeepOldSizes();
 
             try
             {
@@ -74,21 +82,37 @@ namespace RapidReload
         private ConfigEntry<float> Float(string section, string key, float value, float min, float max, string text) =>
             Config.Bind(section, key, value, new ConfigDescription(text, new AcceptableValueRange<float>(min, max)));
 
-        // 1.0.0 had one speed-up that faded in from 30 rounds to 100. Carry a changed one over to the sizes it affected.
+        // 1.0.0 had one speed-up that faded in from 30 rounds to 100. Carry a changed one over to loading.
         private void KeepOldSpeedUp()
         {
             var old = Config.Bind("Timing", "SpeedUpAt100", 50f, "");
             if (old.Value != 50f)
                 for (int i = 0; i < Core.Sizes.Length; i++)
-                    if (Core.Sizes[i] > 30) Change[i].Value = 5f * (float)Math.Round(Math.Clamp(old.Value, 0f, 80f) * (Core.Sizes[i] - 30) / 70f / 5f);
+                    if (Core.Sizes[i] > 30) Change[0][i].Value = 5f * (float)Math.Round(Math.Clamp(old.Value, 0f, 80f) * (Core.Sizes[i] - 30) / 70f / 5f);
             Config.Remove(old.Definition);
+            Config.Save();
+        }
+
+        // 1.1.0 had one setting per size for both directions, with a speed-up already on for big magazines.
+        // Sizes the player changed carry over to loading; untouched ones now start with no change.
+        private void KeepOldSizes()
+        {
+            float[] shipped = { 0f, 0f, 0f, 10f, 20f, 50f };
+            for (int i = 0; i < Core.Sizes.Length; i++)
+            {
+                var change = Config.Bind("Sizes", "Change" + Core.Sizes[i], shipped[i], "");
+                var starts = Config.Bind("Sizes", "StartsAt" + Core.Sizes[i], 0f, "");
+                if (change.Value != shipped[i] || starts.Value != 0f) { Change[0][i].Value = change.Value; StartsAt[0][i].Value = starts.Value; }
+                Config.Remove(change.Definition);
+                Config.Remove(starts.Definition);
+            }
             Config.Save();
         }
 
         internal static Core.Pace Pace(int capacity, bool unload)
         {
-            int i = Core.SizeIndex(capacity);
-            return new Core.Pace(capacity, unload ? UnloadSeconds.Value : LoadSeconds.Value, Change[i].Value, StartsAt[i].Value);
+            int i = Core.SizeIndex(capacity), m = Mode(unload);
+            return new Core.Pace(capacity, unload ? UnloadSeconds.Value : LoadSeconds.Value, Change[m][i].Value, StartsAt[m][i].Value);
         }
     }
 
