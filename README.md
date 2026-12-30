@@ -36,8 +36,8 @@ By **Merkaba Nine**.
 
 1. Close the game.
 2. Download the zip for your SPT version from [Releases](../../releases):
-   - SPT 5.0: `RapidReload-1.1.0-SPT5.0.zip`
-   - SPT 4.1: `RapidReload-1.1.0-SPT4.1.zip`
+   - SPT 5.0: `RapidReload-1.2.0-SPT5.0.zip`
+   - SPT 4.1: `RapidReload-1.2.0-SPT4.1.zip`
 3. Extract it into your SPT folder (the one with `BepInEx` in it).
 4. Check that you now have `BepInEx/plugins/RapidReload/RapidReload.dll`.
 
